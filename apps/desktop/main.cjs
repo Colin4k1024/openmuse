@@ -7,7 +7,14 @@ const { spawn } = require("node:child_process");
 const { createReadStream, existsSync, statSync } = require("node:fs");
 const { createServer } = require("node:http");
 const { extname, join, normalize, sep } = require("node:path");
-const { app, BrowserWindow, Menu, ipcMain } = require("electron");
+const { app, BrowserWindow, Menu, ipcMain, powerSaveBlocker } = require("electron");
+
+// The API child does real work (database init, HTTP serving) from the moment
+// it spawns, but macOS can App-Nap a background child's threads — the server
+// then sits at 0% CPU awaiting a promise that never resolves. Holding a
+// prevent-app-suspension blocker for the app's lifetime keeps the child
+// scheduled.
+let powerBlockerId;
 
 const resourceRoot = join(__dirname, "..");
 const API_PORT = 8787;
@@ -29,15 +36,28 @@ function startApiServer() {
   // spawn can also throw synchronously (bad path types); the crash-recovery
   // respawn path must not turn that into an uncaught exception in main.
   try {
-    apiChild = spawn(join(resourceRoot, "node"), [join(resourceRoot, "server", "entry.js")], {
+    apiChild = spawn(process.execPath, [join(resourceRoot, "server", "entry.cjs")], {
       cwd: app.getPath("userData"),
       env: {
-        ...process.env,
+        // Electron's binary in pure-Node mode: already accepted by launchd
+        // (the standard Electron packaging pattern), and immune to the
+        // provenance checks that can stall an external binary.
+        ELECTRON_RUN_AS_NODE: "1",
+        // A minimal, explicit environment: the GUI process inherits a lot of
+        // noise that must not leak into the server child.
+        HOME: process.env.HOME,
+        PATH: process.env.PATH,
+        LANG: process.env.LANG,
+        TERM: "dumb",
         HOST: "127.0.0.1",
         PORT: String(API_PORT),
         DATA_DIR: join(app.getPath("userData"), "data"),
         ALLOWED_ORIGINS: `http://localhost:${WEB_PORT},http://127.0.0.1:${WEB_PORT}`,
-        DO_NOT_TRACK: process.env.DO_NOT_TRACK ?? "",
+        // The desktop build opts out of SDK telemetry by default: a
+        // privacy-first app must not beacon during startup, and a stalled
+        // telemetry DNS lookup would otherwise block server bootstrap.
+        DO_NOT_TRACK: "1",
+        COPILOTKIT_TELEMETRY_DISABLED: "true",
       },
       stdio: ["ignore", "pipe", "pipe"],
     });
@@ -259,6 +279,7 @@ if (!gotLock) {
   });
   app.whenReady().then(() => {
     buildMenu();
+    powerBlockerId = powerSaveBlocker.start("prevent-app-suspension");
     startWebServer();
     startApiServer();
     createWindow();

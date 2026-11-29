@@ -20,7 +20,6 @@ const app = join(dmgRoot, "OpenFuse.app");
 const contents = join(app, "Contents");
 const resources = join(contents, "Resources");
 
-const NODE_TARBALL = "/tmp/openfuse-dmg/node-v22.22.2-darwin-arm64";
 const ELECTRON_DIR = "/tmp/electron-dl/extracted/Electron.app";
 const run = (command, args, options = {}) => {
   const result = spawnSync(command, args, { stdio: "inherit", ...options });
@@ -64,22 +63,28 @@ run("pnpm", ["install", "--frozen-lockfile", "--force", "--reporter=append-only"
 console.log("4/6 assembling OpenFuse.app");
 rmSync(dmgRoot, { recursive: true, force: true });
 mkdirSync(resources, { recursive: true });
-if (!existsSync(join(NODE_TARBALL, "bin/node"))) throw new Error("missing node tarball");
 if (!existsSync(ELECTRON_DIR)) throw new Error("missing Electron.app");
-cpSync(ELECTRON_DIR, app, { recursive: true });
+// ditto (not cpSync): it copies .app bundles the way macOS expects —
+// preserving the framework's RELATIVE symlinks. cpSync materializes them
+// as absolute links into the build cache, which dangle on any other
+// machine and make the app refuse to launch.
+run("ditto", [ELECTRON_DIR, app]);
 const electronResources = join(contents, "Resources");
 // Electron loads the app from Resources/app (its default-app otherwise shows).
 mkdirSync(join(electronResources, "app"), { recursive: true });
 for (const file of ["main.cjs", "preload.cjs", "package.json"])
   cpSync(join(root, "apps/desktop", file), join(electronResources, "app", file));
 // The shell resolves everything else relative to Resources/.
-cpSync(join(NODE_TARBALL, "bin/node"), join(resources, "node"));
-run("chmod", ["755", join(resources, "node")]);
 cpSync(join(build, "deploy/node_modules"), join(resources, "node_modules"), { recursive: true });
 mkdirSync(join(resources, "server"), { recursive: true });
 for (const entry of ["apps", "packages", "package.json"])
   cpSync(join(root, "dist", entry), join(resources, "server/dist", entry), { recursive: true });
-writeFileSync(join(resources, "server/entry.js"), 'import "./dist/apps/server/src/index.js";\n');
+// CJS entry: keeps the bootstrap phase CommonJS; the ESM graph loads via
+// dynamic import from the Electron binary in RUN_AS_NODE mode.
+writeFileSync(
+  join(resources, "server/entry.cjs"),
+  'const { pathToFileURL } = require("node:url");\nimport(pathToFileURL(__dirname + "/dist/apps/server/src/index.js")).catch((error) => {\n  console.error("[server] failed to start:", error);\n  process.exit(1);\n});\n',
+);
 cpSync(join(root, "apps/mobile/dist/web"), join(resources, "web"), { recursive: true });
 writeFileSync(
   join(resources, "package.json"),
@@ -107,6 +112,39 @@ run("plutil", [
   "0.1.0",
   join(contents, "Info.plist"),
 ]);
+
+// The plist edits and bundled resources invalidate Electron's stock ad-hoc
+// signature, and macOS refuses to launch a bundle whose signature does not
+// match. Re-sign ad-hoc, innermost first (helpers, framework, then the app).
+run("xattr", ["-cr", app]);
+// Nested code identifiers must share the app's prefix or LaunchServices
+// can reject the bundle on stricter paths.
+const frameworks = join(contents, "Frameworks");
+for (const [helper, identifier] of [
+  ["Electron Helper.app", "com.openfuse.desktop.helper"],
+  ["Electron Helper (GPU).app", "com.openfuse.desktop.helper-gpu"],
+  ["Electron Helper (Renderer).app", "com.openfuse.desktop.helper-renderer"],
+  ["Electron Helper (Plugin).app", "com.openfuse.desktop.helper-plugin"],
+])
+  if (existsSync(join(frameworks, helper)))
+    run("codesign", [
+      "--force",
+      "--sign",
+      "-",
+      "--identifier",
+      identifier,
+      join(frameworks, helper),
+    ]);
+run("codesign", [
+  "--force",
+  "--sign",
+  "-",
+  "--identifier",
+  "com.openfuse.desktop.framework",
+  join(frameworks, "Electron Framework.framework"),
+]);
+run("codesign", ["--force", "--sign", "-", "--identifier", "com.openfuse.desktop", app]);
+run("codesign", ["--verify", app]);
 
 console.log("5/6 staging the installer volume");
 cpSync(join(root, "scripts/dmg-README.txt"), join(dmgRoot, "README.txt"));
