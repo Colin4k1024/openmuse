@@ -324,12 +324,19 @@ export function buildThreadHooks(store: ThreadStore): CopilotRuntimeHooks {
       // handed down — a disturbed body throws "Response body object
       // should not be disturbed or locked" outside the in-process tests.
       const text = await response.clone().text();
+      // The rebuilt body differs in length from the original: carry the
+      // original headers but drop framing fields that would describe the
+      // OLD body (an explicit content-length truncates the longer rewrite
+      // on a real server; content-encoding no longer applies either).
+      const headers = new Headers(response.headers);
+      headers.delete("content-length");
+      headers.delete("content-encoding");
       let body: Record<string, unknown>;
       try {
         body = JSON.parse(text) as Record<string, unknown>;
       } catch {
         // A non-JSON info body (unexpected) is rebuilt unchanged.
-        return new Response(text, { status: response.status, headers: response.headers });
+        return new Response(text, { status: response.status, headers });
       }
       const threadEndpoints = {
         ...((body.threadEndpoints as Record<string, unknown> | undefined) ?? {}),
@@ -338,10 +345,7 @@ export function buildThreadHooks(store: ThreadStore): CopilotRuntimeHooks {
         mutations: true,
         realtimeMetadata: false,
       };
-      return hookJson(
-        { ...body, threadEndpoints },
-        { status: response.status, headers: response.headers },
-      );
+      return hookJson({ ...body, threadEndpoints }, { status: response.status, headers });
     },
   };
 }
