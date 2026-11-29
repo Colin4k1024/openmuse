@@ -1820,14 +1820,24 @@ export function AppsScreen() {
       setModelKey("");
       setHasSavedKey(!resetToSample && Boolean(modelKey.trim() || hasSavedKey));
       const desktop = (
-        globalThis as { openfuseDesktop?: { restartServer: () => Promise<unknown> } }
+        globalThis as {
+          openfuseDesktop?: { restartServer: () => Promise<{ ok: boolean; error?: string }> };
+        }
       ).openfuseDesktop;
       if (desktop) {
         setModelNote("Saved. Restarting the assistant…");
-        void desktop.restartServer().catch((e) => {
-          setError(e instanceof Error ? e.message : String(e));
-          setModelNote("");
-        });
+        void desktop
+          .restartServer()
+          .then((result) => {
+            if (result?.ok === false) {
+              setError(result.error || "The assistant could not be restarted.");
+              setModelNote("");
+            }
+          })
+          .catch((e) => {
+            setError(e instanceof Error ? e.message : String(e));
+            setModelNote("");
+          });
       } else if (saved.restartRequired) {
         setModelNote("Saved. Restart the API server to apply the model.");
       } else {

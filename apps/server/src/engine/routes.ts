@@ -79,21 +79,29 @@ function readSettings(dataDir: string): AgentModelSettings {
   try {
     const parsed = JSON.parse(readFileSync(agentSettingsFileFor(dataDir), "utf8"));
     return parsed && typeof parsed === "object" ? (parsed as AgentModelSettings) : {};
-  } catch {
+  } catch (error) {
+    // Consistent with the config loader: a corrupt file is loud, a missing
+    // one is normal.
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT")
+      console.warn("[OpenFuse] agent-settings.json could not be read; using defaults");
     return {};
   }
 }
 
 /** Whether the disk settings differ from what this process booted with. */
 function restartRequired(service: AgentService, settings: AgentModelSettings): boolean {
-  const config = service.config;
+  // Keys that the environment overrides can never be applied by a restart,
+  // so a pending difference on those must not nag forever.
+  const overridden = new Set(environmentOverrides());
+  const differs = (fileValue: unknown, envValue: string | undefined, envKey: string) =>
+    overridden.has(envKey) ? false : fileValue !== (envValue || undefined);
   return (
-    settings.agentBackend !== config.agentBackend ||
-    (settings.model ?? undefined) !== config.model ||
-    (settings.openaiBaseUrl ?? undefined) !== (process.env.OPENAI_BASE_URL || undefined) ||
+    differs(settings.agentBackend, process.env.AGENT_BACKEND, "AGENT_BACKEND") ||
+    differs(settings.model, process.env.MODEL, "MODEL") ||
+    differs(settings.openaiBaseUrl, process.env.OPENAI_BASE_URL, "OPENAI_BASE_URL") ||
     // Compare the value, not just presence: a rotated key must report a
     // pending restart while the old one is still live.
-    settings.openaiApiKey !== (process.env.OPENAI_API_KEY || undefined)
+    differs(settings.openaiApiKey, process.env.OPENAI_API_KEY, "OPENAI_API_KEY")
   );
 }
 const memorySchema = z.object({ text, source: z.string().trim().min(1).max(200).optional() });
@@ -276,18 +284,28 @@ export function agentRoutes(service: AgentService): Hono<{ Variables: { owner: s
     let apiKey = previous.openaiApiKey;
     if (body.clearOpenaiApiKey) apiKey = undefined;
     else if (submittedKey && submittedKey !== currentMask) apiKey = submittedKey;
-    const clean: AgentModelSettings = {
-      ...(body.agentBackend ? { agentBackend: body.agentBackend } : {}),
-      ...(body.model ? { model: body.model } : {}),
-      ...(body.openaiBaseUrl ? { openaiBaseUrl: body.openaiBaseUrl } : {}),
-      ...(apiKey ? { openaiApiKey: apiKey } : {}),
-    };
-    // A model backend with neither a model id nor a key would boot an
-    // unconfigured assistant; reject before persisting.
-    if (clean.agentBackend === "model" && !clean.model && !clean.openaiApiKey)
-      throw new AppError("The model backend requires a model id or an API key", 422);
+    // A PUT that changes nothing must not wipe the saved configuration:
+    // with every field omitted the current settings are echoed back.
+    const emptyRequest =
+      body.agentBackend === undefined &&
+      body.model === undefined &&
+      body.openaiBaseUrl === undefined &&
+      body.openaiApiKey === undefined &&
+      !body.clearOpenaiApiKey;
+    const clean: AgentModelSettings = emptyRequest
+      ? previous
+      : {
+          ...(body.agentBackend ? { agentBackend: body.agentBackend } : {}),
+          ...(body.model ? { model: body.model } : {}),
+          ...(body.openaiBaseUrl ? { openaiBaseUrl: body.openaiBaseUrl } : {}),
+          ...(apiKey ? { openaiApiKey: apiKey } : {}),
+        };
+    // A model backend without a model id would boot an unconfigured
+    // assistant; reject before persisting.
+    if (clean.agentBackend === "model" && !clean.model)
+      throw new AppError("The model backend requires a model id", 422);
     try {
-      persistSettings(clean, service.config.dataDir);
+      if (!emptyRequest) persistSettings(clean, service.config.dataDir);
     } catch (error) {
       console.error("[OpenFuse] model settings write failed", error);
       throw new AppError("Model settings could not be saved", 500);
@@ -295,7 +313,7 @@ export function agentRoutes(service: AgentService): Hono<{ Variables: { owner: s
     return c.json({
       ...maskSettings(clean),
       hasApiKey: Boolean(clean.openaiApiKey),
-      restartRequired: true,
+      restartRequired: restartRequired(service, clean),
       envOverrides: environmentOverrides(),
     });
   });

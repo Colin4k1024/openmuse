@@ -49,6 +49,12 @@ function startApiServer() {
   forward(apiChild.stdout, "[api] ");
   forward(apiChild.stderr, "[api:err] ");
   const child = apiChild;
+  // A failed spawn (missing/non-executable bundled node) emits 'error';
+  // without a listener that crashes the Electron main process.
+  child.on("error", (error) => {
+    apiChild = undefined;
+    process.stdout.write(`[api] could not start: ${error.message}\n`);
+  });
   child.on("exit", (code) => {
     apiChild = undefined;
     // Recovery: an unexpected crash (not a requested stop or quit) restarts
@@ -67,17 +73,22 @@ async function stopApiServer() {
   stopping = true;
   const child = apiChild;
   apiChild = undefined;
-  if (!child || child.exitCode !== null || child.signalCode !== null) return;
-  const exited = new Promise((resolve) => child.once("exit", resolve));
-  child.kill("SIGTERM");
-  const timeout = new Promise((resolve) => {
-    const timer = setTimeout(() => resolve(true), SHUTDOWN_TIMEOUT_MS);
-    timer.unref?.();
-  });
-  const timedOut = await Promise.race([exited.then(() => false), timeout]);
-  if (timedOut === true) child.kill("SIGKILL");
-  await exited;
-  stopping = false;
+  try {
+    if (!child || child.exitCode !== null || child.signalCode !== null) return;
+    const exited = new Promise((resolve) => child.once("exit", resolve));
+    child.kill("SIGTERM");
+    const timeout = new Promise((resolve) => {
+      const timer = setTimeout(() => resolve(true), SHUTDOWN_TIMEOUT_MS);
+      timer.unref?.();
+    });
+    const timedOut = await Promise.race([exited.then(() => false), timeout]);
+    if (timedOut === true) child.kill("SIGKILL");
+    await exited;
+  } finally {
+    // Also covers the early-return path: a stuck-true flag would disable
+    // crash recovery for the rest of the session.
+    stopping = false;
+  }
 }
 
 async function waitForApi(attempts = 150) {
@@ -180,34 +191,43 @@ function buildMenu() {
   );
 }
 
-let restarting = false;
+let pendingRestarts = 0;
+let lastRestartError = "";
 async function restartApiAndReload() {
   // The chain link catches its own failure so one failed restart can never
   // poison the chain (a rejected .then propagates forever otherwise).
-  restarting = true;
+  // pendingRestarts counts QUEUED+in-flight links so quit defers correctly
+  // even when several restarts overlap.
+  pendingRestarts += 1;
   restartChain = restartChain
     .then(async () => {
       await stopApiServer();
       startApiServer();
       const ready = await waitForApi();
-      if (!ready) {
-        mainWindow?.webContents.send("api-unavailable");
-        process.stdout.write("[api] did not become healthy after restart\n");
-      }
-      mainWindow?.webContents.reload();
+      if (!ready) throw new Error("the assistant did not become healthy");
+      mainWindow?.reload();
+      // Delivered after the fresh page exists: a send before reload is
+      // destroyed with the old renderer.
     })
     .catch((error) => {
-      process.stdout.write(`[api] restart failed: ${error?.message ?? error}\n`);
+      lastRestartError = error?.message ?? String(error);
+      process.stdout.write(`[api] restart failed: ${lastRestartError}\n`);
+      if (mainWindow?.webContents) {
+        mainWindow.webContents.once("did-finish-load", () => {
+          mainWindow?.webContents.send("api-unavailable");
+        });
+        mainWindow.reload();
+      }
     })
     .finally(() => {
-      restarting = false;
+      pendingRestarts -= 1;
     });
   await restartChain;
 }
 
 ipcMain.handle("restart-server", async () => {
   await restartApiAndReload();
-  return { ok: true };
+  return lastRestartError ? { ok: false, error: lastRestartError } : { ok: true };
 });
 
 async function shutdownThenQuit() {
@@ -242,14 +262,19 @@ if (!gotLock) {
     });
   });
   // Shutdown waits for any in-flight restart AND the API child, so a
-  // settings write is never cut mid-file.
-  app.on("window-all-closed", () => {
+  // settings write is never cut mid-file. A quit guard stops repeated
+  // Cmd+Q from starting concurrent shutdowns.
+  let quitting = false;
+  const quitOnce = () => {
+    if (quitting) return;
+    quitting = true;
     void shutdownThenQuit();
-  });
+  };
+  app.on("window-all-closed", quitOnce);
   app.on("before-quit", (event) => {
-    if (apiChild || restarting) {
+    if (apiChild || pendingRestarts > 0) {
       event.preventDefault();
-      void shutdownThenQuit();
+      quitOnce();
     }
   });
 }
