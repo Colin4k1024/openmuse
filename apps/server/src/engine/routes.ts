@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { readFileSync, writeFileSync } from "node:fs";
 import { Hono } from "hono";
 import { z } from "zod";
 import type {
@@ -7,10 +8,42 @@ import type {
   AgentNotification,
 } from "../../../../packages/domain/src/agent.ts";
 import { createTaskSchema } from "../../../../packages/domain/src/agent.ts";
+import { type AgentModelSettings, agentSettingsFileFor } from "../config.ts";
 import { AppError } from "../errors.ts";
 import type { AgentService } from "./service.ts";
 
 const text = z.string().trim().min(1).max(4000);
+
+const modelSettingsSchema = z.object({
+  agentBackend: z.enum(["sample", "model"]).optional(),
+  model: z.string().trim().max(200).optional(),
+  openaiBaseUrl: z
+    .string()
+    .trim()
+    .max(2048)
+    .refine((value) => value === "" || /^https?:\/\//.test(value), {
+      message: "openaiBaseUrl must be an http(s) URL",
+    })
+    .optional(),
+  openaiApiKey: z.string().trim().max(4096).optional(),
+});
+
+/** The settings file content on disk, with the API key masked for display. */
+function maskSettings(settings: AgentModelSettings) {
+  const key = settings.openaiApiKey;
+  const masked = key
+    ? key.length <= 8
+      ? "•".repeat(key.length)
+      : `${key.slice(0, 4)}…${key.slice(-4)}`
+    : undefined;
+  return { ...settings, openaiApiKey: masked };
+}
+
+function persistSettings(settings: AgentModelSettings, dataDir: string) {
+  writeFileSync(agentSettingsFileFor(dataDir), `${JSON.stringify(settings, null, 2)}\n`, {
+    mode: 0o600,
+  });
+}
 const memorySchema = z.object({ text, source: z.string().trim().min(1).max(200).optional() });
 const goalPatchSchema = z.object({
   status: z.enum(["active", "paused", "completed"]).optional(),
@@ -140,6 +173,7 @@ export function agentRoutes(service: AgentService): Hono<{ Variables: { owner: s
         tone: z.enum(["warm", "concise", "thoughtful"]),
         avatar: z.enum(["sky", "sand", "lilac"]).optional(),
         showChatUpdates: z.boolean().optional(),
+        language: z.enum(["auto", "zh", "en", "ja", "ko", "de", "fr", "es"]).optional(),
       })
       .parse(await c.req.json());
     const owner = c.get("owner");
@@ -153,6 +187,35 @@ export function agentRoutes(service: AgentService): Hono<{ Variables: { owner: s
     );
     if (!identity) throw new AppError("Agent identity changed; refresh and try again", 409);
     return c.json(identity);
+  });
+  // Model configuration for installs without shell access (the desktop app).
+  // Reads come from the file (masked); a write persists and takes effect on
+  // the next server start — the desktop shell restarts it automatically.
+  const settingsFile = () => agentSettingsFileFor(service.config.dataDir);
+  app.get("/model-settings", (c) => {
+    let settings: AgentModelSettings;
+    try {
+      settings = JSON.parse(readFileSync(settingsFile(), "utf8")) as AgentModelSettings;
+    } catch {
+      settings = {};
+    }
+    return c.json({ ...maskSettings(settings), restartRequired: false });
+  });
+  app.put("/model-settings", async (c) => {
+    const body = modelSettingsSchema.parse(await c.req.json());
+    const clean: AgentModelSettings = {
+      ...(body.agentBackend ? { agentBackend: body.agentBackend } : {}),
+      ...(body.model ? { model: body.model } : {}),
+      ...(body.openaiBaseUrl ? { openaiBaseUrl: body.openaiBaseUrl } : {}),
+      ...(body.openaiApiKey ? { openaiApiKey: body.openaiApiKey } : {}),
+    };
+    try {
+      persistSettings(clean, service.config.dataDir);
+    } catch (error) {
+      console.error("[OpenFuse] model settings write failed", error);
+      throw new AppError("Model settings could not be saved", 500);
+    }
+    return c.json({ ...maskSettings(clean), restartRequired: true });
   });
   app.get("/notifications", async (c) =>
     c.json(await service.db.list<AgentNotification>(c.get("owner"), "notifications")),

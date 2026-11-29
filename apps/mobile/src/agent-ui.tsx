@@ -25,6 +25,7 @@ import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
 import type { Artifact, BrowserSession } from "../../../packages/domain/src";
 import type {
   AgentArtifact,
+  AgentLanguage,
   AgentMemory,
   AgentTask,
   Evidence,
@@ -33,6 +34,18 @@ import type {
   Monitor,
   RunEvent,
 } from "../../../packages/domain/src/agent";
+
+const languageOptions: Array<{ value: AgentLanguage; label: string }> = [
+  { value: "auto", label: "Auto" },
+  { value: "zh", label: "中文" },
+  { value: "en", label: "English" },
+  { value: "ja", label: "日本語" },
+  { value: "ko", label: "한국어" },
+  { value: "de", label: "Deutsch" },
+  { value: "fr", label: "Français" },
+  { value: "es", label: "Español" },
+];
+
 import { useAgentWorkspace } from "./agent-workspace";
 import { ActivityScreen, ConnectionsScreen } from "./screens";
 import {
@@ -1719,13 +1732,18 @@ export function NotificationsSheet() {
   );
 }
 export function AppsScreen() {
-  const { navigate, open } = useWorkspace();
+  const { navigate, open, api } = useWorkspace();
   const { data, mutate } = useAgentWorkspace();
   const [query, setQuery] = useState("");
   const [settings, setSettings] = useState(false);
   const [name, setName] = useState(data?.identity.name || "OpenFuse");
   const [tone, setTone] = useState(data?.identity.tone || "warm");
   const [avatar, setAvatar] = useState(data?.identity.avatar || "sky");
+  const [language, setLanguage] = useState(data?.identity.language || "auto");
+  const [modelId, setModelId] = useState("");
+  const [modelEndpoint, setModelEndpoint] = useState("");
+  const [modelKey, setModelKey] = useState("");
+  const [modelNote, setModelNote] = useState("");
   const [showChatUpdates, setShowChatUpdates] = useState(data?.identity.showChatUpdates !== false);
   const [memory, setMemory] = useState("");
   const [error, setError] = useState("");
@@ -1736,13 +1754,62 @@ export function AppsScreen() {
       setTone(data.identity.tone);
       setAvatar(data.identity.avatar || "sky");
       setShowChatUpdates(data.identity.showChatUpdates !== false);
+      setLanguage(data.identity.language || "auto");
     }
   }, [
     data?.identity.name,
     data?.identity.tone,
     data?.identity.avatar,
     data?.identity.showChatUpdates,
+    data?.identity.language,
   ]);
+  // Model settings load once the sheet opens; saved values apply on restart.
+  const modelLoaded = settings && !modelNote;
+  useEffect(() => {
+    if (!modelLoaded) return;
+    void api
+      .request<{ model?: string; openaiBaseUrl?: string; openaiApiKey?: string }>(
+        "/api/agent/model-settings",
+      )
+      .then((saved) => {
+        setModelId(saved.model ?? "");
+        setModelEndpoint(saved.openaiBaseUrl ?? "");
+        setModelKey(saved.openaiApiKey ?? "");
+      })
+      .catch(() => {
+        /* The sheet still works without saved settings. */
+      });
+  }, [modelLoaded, api]);
+  async function saveModelSettings() {
+    setBusy(true);
+    setError("");
+    setModelNote("");
+    try {
+      const saved = await api.request<{ restartRequired: boolean }>(
+        "/api/agent/model-settings",
+        {
+          ...(modelId.trim() ? { model: modelId.trim() } : {}),
+          ...(modelEndpoint.trim() ? { openaiBaseUrl: modelEndpoint.trim() } : {}),
+          ...(modelKey.trim() ? { openaiApiKey: modelKey.trim() } : {}),
+          ...(modelKey.trim() || modelId.trim() ? { agentBackend: "model" as const } : {}),
+        },
+        "PUT",
+      );
+      const desktop = (globalThis as { openfuseDesktop?: { restartServer: () => void } })
+        .openfuseDesktop;
+      if (desktop) {
+        setModelNote("Saved. Restarting the assistant…");
+        desktop.restartServer();
+      } else {
+        setModelNote("Saved. Restart the API server to apply the model.");
+      }
+      return saved;
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  }
   async function save(path: string, body: unknown) {
     setBusy(true);
     setError("");
@@ -1842,6 +1909,19 @@ export function AppsScreen() {
                 </Button>
               ))}
             </View>
+            <Text style={[s.small, { fontWeight: "600", color: colors.text }]}>Reply language</Text>
+            <View style={[s.row, { gap: 8, flexWrap: "wrap" }]}>
+              {languageOptions.map((item) => (
+                <Button
+                  key={item.value}
+                  small
+                  primary={language === item.value}
+                  onPress={() => setLanguage(item.value)}
+                >
+                  {item.label}
+                </Button>
+              ))}
+            </View>
             <CheckRow
               label="Show background updates in chat"
               checked={showChatUpdates}
@@ -1855,10 +1935,56 @@ export function AppsScreen() {
               busy={busy}
               disabled={!name.trim()}
               onPress={() =>
-                void save("/identity", { name: name.trim(), tone, avatar, showChatUpdates })
+                void save("/identity", {
+                  name: name.trim(),
+                  tone,
+                  avatar,
+                  showChatUpdates,
+                  language,
+                })
               }
             >
               Save preferences
+            </Button>
+          </Card>
+          <Card style={{ gap: 12 }}>
+            <SectionHeading title="Assistant model" />
+            <Text style={s.muted}>
+              The bot replies with a model you configure: any OpenAI-compatible endpoint works,
+              including a local one. Leave everything empty to keep the guided sample assistant.
+            </Text>
+            <Field
+              label="Model ID"
+              value={modelId}
+              onChangeText={setModelId}
+              placeholder="openai/gpt-4o-mini"
+              autoCapitalize="none"
+              autoCorrect={false}
+            />
+            <Field
+              label="OpenAI-compatible endpoint (optional)"
+              value={modelEndpoint}
+              onChangeText={setModelEndpoint}
+              placeholder="http://127.0.0.1:11434/v1"
+              autoCapitalize="none"
+              autoCorrect={false}
+            />
+            <Field
+              label="API key"
+              value={modelKey}
+              onChangeText={setModelKey}
+              placeholder="sk-…"
+              autoCapitalize="none"
+              autoCorrect={false}
+              secureTextEntry
+            />
+            {modelNote ? <Text style={s.small}>{modelNote}</Text> : null}
+            <Button
+              busy={busy}
+              disabled={!modelId.trim() && !modelKey.trim() && !modelEndpoint.trim()}
+              onPress={() => void saveModelSettings()}
+            >
+              Save model
             </Button>
           </Card>
           <Card style={{ gap: 12 }}>
