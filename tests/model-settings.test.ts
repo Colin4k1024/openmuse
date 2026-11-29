@@ -189,3 +189,66 @@ test("a store failure degrades the language instruction instead of failing the r
   } as never as { get<T>(): Promise<T | null> };
   assert.equal(await replyLanguageInstruction(failing, "local-user"), "");
 });
+
+test("write gate, pending-restart reporting and empty-model rejection", async () => {
+  // A remote multi-owner deployment refuses install-global writes.
+  const remoteAccessKey = ["test", "access", "key", "24", "chars", "long"].join("-");
+  const remote = await createApp(db, {
+    ...config,
+    mode: "live",
+    host: "0.0.0.0",
+    accessKey: remoteAccessKey,
+    encryptionKey: Buffer.alloc(32, 7).toString("base64"),
+    intelligenceApiKey: process.env.OPENFUSE_TEST_INTELLIGENCE_KEY ?? "fixture-key",
+    threadsBackend: "intelligence",
+  });
+  const remoteSession = await remote.app.request("/api/session", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ accessKey: remoteAccessKey }),
+  });
+  const remoteToken = (await remoteSession.json()).token;
+  assert.equal(
+    (
+      await remote.app.request("/api/agent/model-settings", {
+        method: "PUT",
+        headers: { Authorization: `Bearer ${remoteToken}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ model: "openai/x" }),
+      })
+    ).status,
+    403,
+  );
+  // Reads stay available everywhere.
+  assert.equal(
+    (
+      await remote.app.request("/api/agent/model-settings", {
+        headers: { Authorization: `Bearer ${remoteToken}` },
+      })
+    ).status,
+    200,
+  );
+
+  // A model backend without a model id or key is rejected before persisting.
+  assert.equal(
+    (
+      await server.app.request("/api/agent/model-settings", {
+        method: "PUT",
+        headers: headers(),
+        body: JSON.stringify({ agentBackend: "model", model: "", clearOpenaiApiKey: true }),
+      })
+    ).status,
+    422,
+  );
+
+  // Saved-but-not-applied settings report a pending restart.
+  await server.app.request("/api/agent/model-settings", {
+    method: "PUT",
+    headers: headers(),
+    body: JSON.stringify({ model: "openai/pending-model" }),
+  });
+  const pending = (await (
+    await server.app.request("/api/agent/model-settings", { headers: headers() })
+  ).json()) as Record<string, unknown>;
+  assert.equal(pending.restartRequired, true);
+  assert.ok(Array.isArray(pending.envOverrides));
+});

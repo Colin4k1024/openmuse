@@ -91,7 +91,9 @@ function restartRequired(service: AgentService, settings: AgentModelSettings): b
     settings.agentBackend !== config.agentBackend ||
     (settings.model ?? undefined) !== config.model ||
     (settings.openaiBaseUrl ?? undefined) !== (process.env.OPENAI_BASE_URL || undefined) ||
-    Boolean(settings.openaiApiKey) !== Boolean(process.env.OPENAI_API_KEY)
+    // Compare the value, not just presence: a rotated key must report a
+    // pending restart while the old one is still live.
+    settings.openaiApiKey !== (process.env.OPENAI_API_KEY || undefined)
   );
 }
 const memorySchema = z.object({ text, source: z.string().trim().min(1).max(200).optional() });
@@ -280,6 +282,10 @@ export function agentRoutes(service: AgentService): Hono<{ Variables: { owner: s
       ...(body.openaiBaseUrl ? { openaiBaseUrl: body.openaiBaseUrl } : {}),
       ...(apiKey ? { openaiApiKey: apiKey } : {}),
     };
+    // A model backend with neither a model id nor a key would boot an
+    // unconfigured assistant; reject before persisting.
+    if (clean.agentBackend === "model" && !clean.model && !clean.openaiApiKey)
+      throw new AppError("The model backend requires a model id or an API key", 422);
     try {
       persistSettings(clean, service.config.dataDir);
     } catch (error) {

@@ -57,7 +57,11 @@ export function readAgentModelSettings(cwd = process.cwd()): AgentModelSettings 
     const file = readFileSync(agentSettingsPath(cwd), "utf8");
     const parsed = JSON.parse(file) as AgentModelSettings;
     return parsed && typeof parsed === "object" ? parsed : {};
-  } catch {
+  } catch (error) {
+    // A corrupt settings file (partial write, manual edit) falls back to
+    // defaults loudly, not silently.
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT")
+      console.warn("[OpenFuse] agent-settings.json could not be read; using defaults");
     return {};
   }
 }

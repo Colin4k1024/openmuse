@@ -34,6 +34,7 @@ import type {
   Monitor,
   RunEvent,
 } from "../../../packages/domain/src/agent";
+import { useAgentWorkspace } from "./agent-workspace";
 
 const languageOptions: Array<{ value: AgentLanguage; label: string }> = [
   { value: "auto", label: "Auto" },
@@ -46,7 +47,6 @@ const languageOptions: Array<{ value: AgentLanguage; label: string }> = [
   { value: "es", label: "Español" },
 ];
 
-import { useAgentWorkspace } from "./agent-workspace";
 import { ActivityScreen, ConnectionsScreen } from "./screens";
 import {
   Button,
@@ -1819,11 +1819,15 @@ export function AppsScreen() {
       );
       setModelKey("");
       setHasSavedKey(!resetToSample && Boolean(modelKey.trim() || hasSavedKey));
-      const desktop = (globalThis as { openfuseDesktop?: { restartServer: () => void } })
-        .openfuseDesktop;
+      const desktop = (
+        globalThis as { openfuseDesktop?: { restartServer: () => Promise<unknown> } }
+      ).openfuseDesktop;
       if (desktop) {
         setModelNote("Saved. Restarting the assistant…");
-        desktop.restartServer();
+        void desktop.restartServer().catch((e) => {
+          setError(e instanceof Error ? e.message : String(e));
+          setModelNote("");
+        });
       } else if (saved.restartRequired) {
         setModelNote("Saved. Restart the API server to apply the model.");
       } else {

@@ -18,6 +18,8 @@ const SHUTDOWN_TIMEOUT_MS = 8000;
 
 let apiChild;
 let mainWindow;
+// True while a stop/quit is in flight: crash recovery must not respawn then.
+let stopping = false;
 // Serializes restarts: stop (await exit, bounded) then start, so a second
 // restart request waits instead of racing into EADDRINUSE.
 let restartChain = Promise.resolve();
@@ -46,13 +48,23 @@ function startApiServer() {
   };
   forward(apiChild.stdout, "[api] ");
   forward(apiChild.stderr, "[api:err] ");
-  apiChild.on("exit", (code) => {
+  const child = apiChild;
+  child.on("exit", (code) => {
     apiChild = undefined;
-    if (code !== 0 && code !== null) process.stdout.write(`[api] exited with code ${code}\n`);
+    // Recovery: an unexpected crash (not a requested stop or quit) restarts
+    // the assistant once after a short backoff, so a single bad crash does
+    // not leave the app without its backend.
+    if (code !== 0 && code !== null && !stopping) {
+      process.stdout.write(`[api] exited with code ${code}; restarting\n`);
+      setTimeout(() => {
+        if (!apiChild && !stopping) startApiServer();
+      }, 1500).unref?.();
+    }
   });
 }
 
 async function stopApiServer() {
+  stopping = true;
   const child = apiChild;
   apiChild = undefined;
   if (!child || child.exitCode !== null || child.signalCode !== null) return;
@@ -65,6 +77,7 @@ async function stopApiServer() {
   const timedOut = await Promise.race([exited.then(() => false), timeout]);
   if (timedOut === true) child.kill("SIGKILL");
   await exited;
+  stopping = false;
 }
 
 async function waitForApi(attempts = 150) {
@@ -98,7 +111,7 @@ const contentTypes = {
 
 function startWebServer() {
   const root = join(resourceRoot, "web");
-  createServer((incoming, response) => {
+  const server = createServer((incoming, response) => {
     const url = new URL(incoming.url ?? "/", `http://127.0.0.1:${WEB_PORT}`);
     let file = join(root, normalize(decodeURIComponent(url.pathname)).replace(/^(\.\.[/\\])+/, ""));
     // Compare against root + separator so a sibling directory such as
@@ -112,8 +125,18 @@ function startWebServer() {
       "content-type": contentTypes[extname(file)] ?? "application/octet-stream",
       "cache-control": extname(file) === ".html" ? "no-store" : "public, max-age=3600",
     });
-    createReadStream(file).pipe(response);
-  }).listen(WEB_PORT, "127.0.0.1");
+    // A read error must degrade to a 404, not crash the main process.
+    createReadStream(file)
+      .on("error", () => {
+        if (!response.headersSent) response.writeHead(404);
+        response.end();
+      })
+      .pipe(response);
+  });
+  server.on("error", (error) => {
+    process.stdout.write(`[web] server error: ${error.message}\n`);
+  });
+  server.listen(WEB_PORT, "127.0.0.1");
 }
 
 function createWindow() {
@@ -157,13 +180,28 @@ function buildMenu() {
   );
 }
 
+let restarting = false;
 async function restartApiAndReload() {
-  restartChain = restartChain.then(async () => {
-    await stopApiServer();
-    startApiServer();
-    await waitForApi();
-    mainWindow?.webContents.reload();
-  });
+  // The chain link catches its own failure so one failed restart can never
+  // poison the chain (a rejected .then propagates forever otherwise).
+  restarting = true;
+  restartChain = restartChain
+    .then(async () => {
+      await stopApiServer();
+      startApiServer();
+      const ready = await waitForApi();
+      if (!ready) {
+        mainWindow?.webContents.send("api-unavailable");
+        process.stdout.write("[api] did not become healthy after restart\n");
+      }
+      mainWindow?.webContents.reload();
+    })
+    .catch((error) => {
+      process.stdout.write(`[api] restart failed: ${error?.message ?? error}\n`);
+    })
+    .finally(() => {
+      restarting = false;
+    });
   await restartChain;
 }
 
@@ -171,6 +209,12 @@ ipcMain.handle("restart-server", async () => {
   await restartApiAndReload();
   return { ok: true };
 });
+
+async function shutdownThenQuit() {
+  await restartChain.catch(() => {});
+  await stopApiServer();
+  app.quit();
+}
 
 const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) {
@@ -188,19 +232,24 @@ if (!gotLock) {
     startApiServer();
     createWindow();
     void waitForApi().then((ready) => {
-      if (!ready) mainWindow?.webContents.reload();
+      if (!ready) {
+        process.stdout.write("[api] not healthy at startup\n");
+        mainWindow?.webContents.reload();
+      }
     });
     app.on("activate", () => {
       if (!BrowserWindow.getAllWindows().length) createWindow();
     });
   });
+  // Shutdown waits for any in-flight restart AND the API child, so a
+  // settings write is never cut mid-file.
   app.on("window-all-closed", () => {
-    void stopApiServer().finally(() => app.quit());
+    void shutdownThenQuit();
   });
   app.on("before-quit", (event) => {
-    if (apiChild) {
+    if (apiChild || restarting) {
       event.preventDefault();
-      void stopApiServer().finally(() => app.quit());
+      void shutdownThenQuit();
     }
   });
 }
