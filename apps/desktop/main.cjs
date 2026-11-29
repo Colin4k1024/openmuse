@@ -6,15 +6,21 @@
 const { spawn } = require("node:child_process");
 const { createReadStream, existsSync, statSync } = require("node:fs");
 const { createServer } = require("node:http");
-const { extname, join, normalize } = require("node:path");
+const { extname, join, normalize, sep } = require("node:path");
 const { app, BrowserWindow, Menu, ipcMain } = require("electron");
 
 const resourceRoot = join(__dirname, "..");
 const API_PORT = 8787;
 const WEB_PORT = 8081;
+// The API child owns the settings file; a quit/restart mid-write could
+// truncate it, so shutdown waits (bounded) for the child to exit cleanly.
+const SHUTDOWN_TIMEOUT_MS = 8000;
 
 let apiChild;
 let mainWindow;
+// Serializes restarts: stop (await exit, bounded) then start, so a second
+// restart request waits instead of racing into EADDRINUSE.
+let restartChain = Promise.resolve();
 
 function startApiServer() {
   if (apiChild) return;
@@ -30,17 +36,35 @@ function startApiServer() {
     },
     stdio: ["ignore", "pipe", "pipe"],
   });
-  apiChild.stdout.on("data", (chunk) => process.stdout.write(`[api] ${chunk}`));
-  apiChild.stderr.on("data", (chunk) => process.stderr.write(`[api] ${chunk}`));
-  apiChild.on("exit", () => {
+  // Bound the forwarded output: the packaged app logs go to the unified
+  // log, and the child can be chatty.
+  const forward = (stream, prefix) => {
+    stream.on("data", (chunk) => {
+      const text = String(chunk).slice(0, 2000).trimEnd();
+      if (text) process.stdout.write(`${prefix}${text}\n`);
+    });
+  };
+  forward(apiChild.stdout, "[api] ");
+  forward(apiChild.stderr, "[api:err] ");
+  apiChild.on("exit", (code) => {
     apiChild = undefined;
+    if (code !== 0 && code !== null) process.stdout.write(`[api] exited with code ${code}\n`);
   });
 }
 
-function stopApiServer() {
-  if (!apiChild) return;
-  apiChild.kill("SIGTERM");
+async function stopApiServer() {
+  const child = apiChild;
   apiChild = undefined;
+  if (!child || child.exitCode !== null || child.signalCode !== null) return;
+  const exited = new Promise((resolve) => child.once("exit", resolve));
+  child.kill("SIGTERM");
+  const timeout = new Promise((resolve) => {
+    const timer = setTimeout(() => resolve(true), SHUTDOWN_TIMEOUT_MS);
+    timer.unref?.();
+  });
+  const timedOut = await Promise.race([exited.then(() => false), timeout]);
+  if (timedOut === true) child.kill("SIGKILL");
+  await exited;
 }
 
 async function waitForApi(attempts = 150) {
@@ -77,7 +101,9 @@ function startWebServer() {
   createServer((incoming, response) => {
     const url = new URL(incoming.url ?? "/", `http://127.0.0.1:${WEB_PORT}`);
     let file = join(root, normalize(decodeURIComponent(url.pathname)).replace(/^(\.\.[/\\])+/, ""));
-    if (!file.startsWith(root)) {
+    // Compare against root + separator so a sibling directory such as
+    // "web-evil" cannot pass the prefix check.
+    if (!file.startsWith(root + sep)) {
       response.writeHead(403).end();
       return;
     }
@@ -118,11 +144,7 @@ function buildMenu() {
           {
             label: "Reload Assistant",
             accelerator: "CmdOrCtrl+R",
-            click: () => {
-              stopApiServer();
-              startApiServer();
-              mainWindow?.reload();
-            },
+            click: () => void restartApiAndReload(),
           },
           { type: "separator" },
           { role: "quit" },
@@ -135,11 +157,18 @@ function buildMenu() {
   );
 }
 
+async function restartApiAndReload() {
+  restartChain = restartChain.then(async () => {
+    await stopApiServer();
+    startApiServer();
+    await waitForApi();
+    mainWindow?.webContents.reload();
+  });
+  await restartChain;
+}
+
 ipcMain.handle("restart-server", async () => {
-  stopApiServer();
-  startApiServer();
-  await waitForApi();
-  mainWindow?.webContents.reload();
+  await restartApiAndReload();
   return { ok: true };
 });
 
@@ -166,8 +195,12 @@ if (!gotLock) {
     });
   });
   app.on("window-all-closed", () => {
-    stopApiServer();
-    app.quit();
+    void stopApiServer().finally(() => app.quit());
   });
-  app.on("before-quit", stopApiServer);
+  app.on("before-quit", (event) => {
+    if (apiChild) {
+      event.preventDefault();
+      void stopApiServer().finally(() => app.quit());
+    }
+  });
 }

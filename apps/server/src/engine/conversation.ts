@@ -43,11 +43,19 @@ export async function replyLanguageInstruction(
   db: { get<T>(owner: string, kind: string, id: string): Promise<T | null> },
   owner: string,
 ): Promise<string> {
-  const identity = await db.get<AgentIdentity>(owner, "agent-settings", "identity");
-  const language = identity?.language;
-  if (!language || language === "auto") return "";
-  const name = replyLanguageNames[language];
-  return ` Reply in ${name} unless the person explicitly writes in another language.`;
+  // A store hiccup on a cosmetic preference must never fail the run.
+  try {
+    const identity = await db.get<AgentIdentity>(owner, "agent-settings", "identity");
+    const language = identity?.language;
+    if (!language || language === "auto") return "";
+    const name = replyLanguageNames[language];
+    // A value outside the current enum (e.g. stored by a future version)
+    // degrades to no instruction rather than "Reply in undefined".
+    if (!name) return "";
+    return ` Reply in ${name} unless the person explicitly writes in another language.`;
+  } catch {
+    return "";
+  }
 }
 
 export class ConversationAgent extends AbstractAgent {

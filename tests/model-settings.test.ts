@@ -109,3 +109,83 @@ test("identity language persists and drives the reply-language instruction", asy
   } as AgentIdentity & { id: string });
   assert.equal(await replyLanguageInstruction(db, "other-user"), "");
 });
+
+test("a masked round trip keeps the stored key; omission and reset are explicit", async () => {
+  // The critical regression: GET returns a mask, and a PUT that echoes it
+  // back must NOT overwrite the real key with the mask string.
+  await server.app.request("/api/agent/model-settings", {
+    method: "PUT",
+    headers: headers(),
+    body: JSON.stringify({
+      agentBackend: "model",
+      model: "openai/gpt-4o-mini",
+      openaiApiKey: fixtureKey,
+    }),
+  });
+  const read = (await (
+    await server.app.request("/api/agent/model-settings", { headers: headers() })
+  ).json()) as Record<string, unknown>;
+  assert.equal(read.hasApiKey, true);
+  // A save with the mask pasted back (and everything else blank) keeps the key.
+  const echo = await server.app.request("/api/agent/model-settings", {
+    method: "PUT",
+    headers: headers(),
+    body: JSON.stringify({ openaiApiKey: String(read.openaiApiKey) }),
+  });
+  assert.equal(echo.status, 200, await echo.clone().text());
+  const kept = JSON.parse(
+    readFileSync(join(directory, "agent-settings.json"), "utf8"),
+  ) as AgentModelSettings;
+  assert.equal(kept.openaiApiKey, fixtureKey, "the stored key must survive a mask round trip");
+  // Omitting the key entirely also keeps it.
+  await server.app.request("/api/agent/model-settings", {
+    method: "PUT",
+    headers: headers(),
+    body: JSON.stringify({ model: "openai/another-model" }),
+  });
+  const afterOmit = JSON.parse(
+    readFileSync(join(directory, "agent-settings.json"), "utf8"),
+  ) as AgentModelSettings;
+  assert.equal(afterOmit.openaiApiKey, fixtureKey);
+  assert.equal(afterOmit.model, "openai/another-model");
+  // Clearing is explicit only.
+  await server.app.request("/api/agent/model-settings", {
+    method: "PUT",
+    headers: headers(),
+    body: JSON.stringify({ clearOpenaiApiKey: true }),
+  });
+  const cleared = JSON.parse(
+    readFileSync(join(directory, "agent-settings.json"), "utf8"),
+  ) as AgentModelSettings;
+  assert.equal(cleared.openaiApiKey, undefined);
+  const readBack = (await (
+    await server.app.request("/api/agent/model-settings", { headers: headers() })
+  ).json()) as Record<string, unknown>;
+  assert.equal(readBack.hasApiKey, false);
+});
+
+test("URL validation rejects malformed and credentialed endpoints", async () => {
+  for (const bad of ["http://", "https://exa mple", "http://user:pass@host", "http://h/?q=1"]) {
+    const response = await server.app.request("/api/agent/model-settings", {
+      method: "PUT",
+      headers: headers(),
+      body: JSON.stringify({ openaiBaseUrl: bad }),
+    });
+    assert.equal(response.status, 422, bad);
+  }
+  const badModel = await server.app.request("/api/agent/model-settings", {
+    method: "PUT",
+    headers: headers(),
+    body: JSON.stringify({ model: "openai/gpt; drop" }),
+  });
+  assert.equal(badModel.status, 422);
+});
+
+test("a store failure degrades the language instruction instead of failing the run", async () => {
+  const failing = {
+    get() {
+      return Promise.reject(new Error("store unavailable"));
+    },
+  } as never as { get<T>(): Promise<T | null> };
+  assert.equal(await replyLanguageInstruction(failing, "local-user"), "");
+});

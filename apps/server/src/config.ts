@@ -69,7 +69,20 @@ function applyAgentModelSettings(): void {
   if (settings.openaiBaseUrl?.trim()) process.env.OPENAI_BASE_URL ??= settings.openaiBaseUrl.trim();
   if (settings.openaiApiKey?.trim()) process.env.OPENAI_API_KEY ??= settings.openaiApiKey.trim();
 }
+const modelEnvKeys = ["AGENT_BACKEND", "MODEL", "OPENAI_BASE_URL", "OPENAI_API_KEY"] as const;
+const overridesFromEnvironment: string[] = modelEnvKeys.filter(
+  (key) => process.env[key] !== undefined,
+);
 applyAgentModelSettings();
+
+/**
+ * Model-related variables that were explicitly set in the environment before
+ * settings.json applied: those win over the settings file, so a user saving
+ * different settings would see no effect. Surfaced by the settings API.
+ */
+export function environmentOverrides(): string[] {
+  return [...overridesFromEnvironment];
+}
 
 export interface Config {
   mode: "sample" | "live";

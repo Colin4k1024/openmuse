@@ -1,3 +1,7 @@
+// Config MUST load first: it applies .env and DATA_DIR/agent-settings.json
+// (model settings apply only where the environment has no explicit value).
+// Nothing may read OPENAI_*/MODEL at module scope before this import runs.
+import "./config.ts";
 import { serve } from "@hono/node-server";
 import { createApp } from "./app.ts";
 import { readConfig } from "./config.ts";
