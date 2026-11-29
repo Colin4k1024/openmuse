@@ -26,18 +26,26 @@ let restartChain = Promise.resolve();
 
 function startApiServer() {
   if (apiChild) return;
-  apiChild = spawn(join(resourceRoot, "node"), [join(resourceRoot, "server", "entry.js")], {
-    cwd: app.getPath("userData"),
-    env: {
-      ...process.env,
-      HOST: "127.0.0.1",
-      PORT: String(API_PORT),
-      DATA_DIR: join(app.getPath("userData"), "data"),
-      ALLOWED_ORIGINS: `http://localhost:${WEB_PORT},http://127.0.0.1:${WEB_PORT}`,
-      DO_NOT_TRACK: process.env.DO_NOT_TRACK ?? "",
-    },
-    stdio: ["ignore", "pipe", "pipe"],
-  });
+  // spawn can also throw synchronously (bad path types); the crash-recovery
+  // respawn path must not turn that into an uncaught exception in main.
+  try {
+    apiChild = spawn(join(resourceRoot, "node"), [join(resourceRoot, "server", "entry.js")], {
+      cwd: app.getPath("userData"),
+      env: {
+        ...process.env,
+        HOST: "127.0.0.1",
+        PORT: String(API_PORT),
+        DATA_DIR: join(app.getPath("userData"), "data"),
+        ALLOWED_ORIGINS: `http://localhost:${WEB_PORT},http://127.0.0.1:${WEB_PORT}`,
+        DO_NOT_TRACK: process.env.DO_NOT_TRACK ?? "",
+      },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+  } catch (error) {
+    apiChild = undefined;
+    process.stdout.write(`[api] could not start: ${error?.message ?? error}\n`);
+    return;
+  }
   // Bound the forwarded output: the packaged app logs go to the unified
   // log, and the child can be chatty.
   const forward = (stream, prefix) => {
@@ -192,12 +200,14 @@ function buildMenu() {
 }
 
 let pendingRestarts = 0;
-let lastRestartError = "";
 async function restartApiAndReload() {
   // The chain link catches its own failure so one failed restart can never
   // poison the chain (a rejected .then propagates forever otherwise).
   // pendingRestarts counts QUEUED+in-flight links so quit defers correctly
-  // even when several restarts overlap.
+  // even when several restarts overlap. The failure is per-call (closure):
+  // a later successful restart must report success, not a stale error, and
+  // overlapping callers must never read each other's errors.
+  let failure = "";
   pendingRestarts += 1;
   restartChain = restartChain
     .then(async () => {
@@ -210,8 +220,8 @@ async function restartApiAndReload() {
       // destroyed with the old renderer.
     })
     .catch((error) => {
-      lastRestartError = error?.message ?? String(error);
-      process.stdout.write(`[api] restart failed: ${lastRestartError}\n`);
+      failure = error?.message ?? String(error);
+      process.stdout.write(`[api] restart failed: ${failure}\n`);
       if (mainWindow?.webContents) {
         mainWindow.webContents.once("did-finish-load", () => {
           mainWindow?.webContents.send("api-unavailable");
@@ -223,11 +233,12 @@ async function restartApiAndReload() {
       pendingRestarts -= 1;
     });
   await restartChain;
+  return failure;
 }
 
 ipcMain.handle("restart-server", async () => {
-  await restartApiAndReload();
-  return lastRestartError ? { ok: false, error: lastRestartError } : { ok: true };
+  const error = await restartApiAndReload();
+  return error ? { ok: false, error } : { ok: true };
 });
 
 async function shutdownThenQuit() {
