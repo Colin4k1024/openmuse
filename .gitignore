@@ -13,5 +13,7 @@ apps/mobile/android/
 .DS_Store
 *.tsbuildinfo
 artifacts/
+# Local packaging output (docs/LOCAL-THREADS.md DMG build).
+*.dmg
 .mimosa/
 .video_agent/

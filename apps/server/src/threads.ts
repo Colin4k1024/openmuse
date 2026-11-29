@@ -201,12 +201,26 @@ export class ThreadStore {
   }
 }
 
+// Response construction for hook results must use the RUNTIME global
+// constructor, resolved when the hook runs. @hono/node-server swaps
+// globalThis.Response for its caching proxy when serve() starts: the
+// runtime's hook plumbing then instanceof-checks thrown and returned
+// responses against that swapped global, while Response.json() always
+// builds an instance of the PRISTINE constructor — which fails the check
+// and is silently discarded (threads/* becomes internal_error, /info loses
+// its rewrite). `new Response(...)` resolves the current global in both
+// worlds: the swapped proxy on a real server, the pristine class in the
+// in-process tests. Bodies are strings, so no stream is double-read.
+function hookJson(body: unknown, init: ResponseInit = {}): Response {
+  return new Response(JSON.stringify(body), init);
+}
+
 function unauthorized() {
-  return Response.json({ error: "Authentication required" }, { status: 401 });
+  return hookJson({ error: "Authentication required" }, { status: 401 });
 }
 
 function threadNotFound(threadId: string) {
-  return Response.json({ error: `Thread ${threadId} was not found` }, { status: 404 });
+  return hookJson({ error: `Thread ${threadId} was not found` }, { status: 404 });
 }
 
 const validAgentId = (value: unknown) =>
@@ -238,53 +252,50 @@ export function buildThreadHooks(store: ThreadStore): CopilotRuntimeHooks {
           const url = new URL(request.url);
           const agentId = url.searchParams.get("agentId") ?? "";
           if (!validAgentId(agentId))
-            throw Response.json(
-              { error: "Valid agentId query param is required" },
-              { status: 400 },
-            );
+            throw hookJson({ error: "Valid agentId query param is required" }, { status: 400 });
           const result = await store.list(owner, {
             agentId,
             includeArchived: url.searchParams.get("includeArchived") === "true",
             limit: Number(url.searchParams.get("limit") ?? "") || undefined,
           });
-          throw Response.json(result);
+          throw hookJson(result);
         }
         case "threads/update": {
           const threadId = route.threadId;
           if (request.method.toUpperCase() === "DELETE") {
             const removed = await store.remove(owner, threadId);
             if (!removed) throw threadNotFound(threadId);
-            throw Response.json({ threadId, deleted: true });
+            throw hookJson({ threadId, deleted: true });
           }
           const body = await readJsonBody(request);
           if (!validAgentId(body.agentId))
-            throw Response.json({ error: "Valid agentId is required" }, { status: 400 });
+            throw hookJson({ error: "Valid agentId is required" }, { status: 400 });
           const updates: { name?: string; archived?: boolean } = {};
           if (typeof body.name === "string") updates.name = body.name;
           if (body.archived === false) updates.archived = false;
           const thread = await store.update(owner, threadId, updates);
           if (!thread) throw threadNotFound(threadId);
-          throw Response.json(thread);
+          throw hookJson(thread);
         }
         case "threads/archive": {
           const threadId = route.threadId;
           const body = await readJsonBody(request);
           if (!validAgentId(body.agentId))
-            throw Response.json({ error: "Valid agentId is required" }, { status: 400 });
+            throw hookJson({ error: "Valid agentId is required" }, { status: 400 });
           const thread = await store.update(owner, threadId, { archived: true });
           if (!thread) throw threadNotFound(threadId);
-          throw Response.json({ threadId, archived: true });
+          throw hookJson({ threadId, archived: true });
         }
         case "threads/messages": {
           const messages = await store.getMessages(owner, route.threadId);
-          throw Response.json({ messages });
+          throw hookJson({ messages });
         }
         case "threads/events": {
           const events = await store.listEvents(owner, route.threadId);
-          throw Response.json({ events });
+          throw hookJson({ events });
         }
         case "threads/state": {
-          throw Response.json({ state: null });
+          throw hookJson({ state: null });
         }
         case "threads/subscribe":
         case "threads/clear": {
@@ -292,7 +303,7 @@ export function buildThreadHooks(store: ThreadStore): CopilotRuntimeHooks {
           // owners; local mode deliberately denies it. subscribe: local mode
           // exposes no realtime metadata plane (/info advertises none), so the
           // honest answer is a denial rather than a half-real subscription.
-          throw Response.json(
+          throw hookJson(
             {
               error: `${route.method} is not available with THREADS_BACKEND=local`,
             },
@@ -307,15 +318,25 @@ export function buildThreadHooks(store: ThreadStore): CopilotRuntimeHooks {
       if (route.method !== "info") return;
       // SSE mode reports mutations:false, which makes the client reject
       // rename/archive/unarchive calls before they reach the server. Local
-      // mode serves those mutations, so advertise them. The original body is
-      // consumed here, so rebuild it either way.
-      const text = await response.text();
+      // mode serves those mutations, so advertise them. Read through a
+      // clone: consuming the original body disturbs the stream, and the
+      // HTTP adaptor (@hono/node-server) re-materializes the response it
+      // handed down — a disturbed body throws "Response body object
+      // should not be disturbed or locked" outside the in-process tests.
+      const text = await response.clone().text();
+      // The rebuilt body differs in length from the original: carry the
+      // original headers but drop framing fields that would describe the
+      // OLD body (an explicit content-length truncates the longer rewrite
+      // on a real server; content-encoding no longer applies either).
+      const headers = new Headers(response.headers);
+      headers.delete("content-length");
+      headers.delete("content-encoding");
       let body: Record<string, unknown>;
       try {
         body = JSON.parse(text) as Record<string, unknown>;
       } catch {
         // A non-JSON info body (unexpected) is rebuilt unchanged.
-        return new Response(text, { status: response.status, headers: response.headers });
+        return new Response(text, { status: response.status, headers });
       }
       const threadEndpoints = {
         ...((body.threadEndpoints as Record<string, unknown> | undefined) ?? {}),
@@ -324,10 +345,7 @@ export function buildThreadHooks(store: ThreadStore): CopilotRuntimeHooks {
         mutations: true,
         realtimeMetadata: false,
       };
-      return Response.json(
-        { ...body, threadEndpoints },
-        { status: response.status, headers: response.headers },
-      );
+      return hookJson({ ...body, threadEndpoints }, { status: response.status, headers });
     },
   };
 }

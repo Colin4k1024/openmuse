@@ -10,7 +10,7 @@ import { Observable } from "rxjs";
 import { createApp } from "../apps/server/src/app.ts";
 import type { Config } from "../apps/server/src/config.ts";
 import { createStore, type Store } from "../apps/server/src/db.ts";
-import { ThreadStore } from "../apps/server/src/threads.ts";
+import { buildThreadHooks, ThreadStore } from "../apps/server/src/threads.ts";
 import { ownerContext } from "../apps/server/src/threads-context.ts";
 import { DurableThreadRunner } from "../apps/server/src/threads-runner.ts";
 
@@ -154,6 +154,89 @@ test("/info advertises the local thread mutations the client guards on", async (
     mutations: true,
     realtimeMetadata: false,
   });
+});
+
+test("the /info rewrite leaves the original response body readable", async () => {
+  // The HTTP adaptor re-materializes the response it hands to the runtime;
+  // the hook must read through a clone so the original body stays
+  // undisturbed (in-process app.request never exercises that layer, which
+  // is how a body-consuming rewrite shipped green in tests and broke the
+  // packaged app with "Response body object should not be disturbed or
+  // locked" on GET /info).
+  const hooks = buildThreadHooks(new ThreadStore(db));
+  const onResponse = hooks.onResponse;
+  assert.ok(onResponse, "the hooks must define onResponse");
+  const original = Response.json(
+    { version: "x", threadEndpoints: { list: false, mutations: false } },
+    { status: 200 },
+  );
+  const rewritten = await onResponse({
+    route: { method: "info" },
+    request: new Request("http://127.0.0.1:8787/api/copilotkit/info"),
+    path: "/api/copilotkit/info",
+    runtime: {} as never,
+    response: original,
+  });
+  assert.ok(rewritten instanceof Response);
+  assert.equal((await rewritten.json()).threadEndpoints.mutations, true);
+  // The regression: the untouched original must still be consumable.
+  assert.deepEqual(await original.json(), {
+    version: "x",
+    threadEndpoints: { list: false, mutations: false },
+  });
+});
+
+test("hook responses are built from the runtime global Response constructor", async () => {
+  // @hono/node-server swaps globalThis.Response for its caching proxy when
+  // serve() starts. The CopilotKit runtime's hook plumbing then
+  // instanceof-checks thrown and returned responses against that swapped
+  // global — while Response.json() always builds a PRISTINE instance, which
+  // fails the check and is silently discarded (threads/* becomes
+  // internal_error, /info loses its rewrite). Simulate the swap and assert
+  // the hooks construct responses with the CURRENT global constructor; the
+  // in-process app.request path never starts the adaptor, which is how the
+  // json()-based version shipped green and broke the packaged app.
+  const pristine = globalThis.Response;
+  class SwappedResponse extends Response {}
+  const store = new ThreadStore(db);
+  const threadId = crypto.randomUUID();
+  await store.getOrCreate("local-user", threadId, "default");
+  const hooks = buildThreadHooks(store);
+  assert.ok(hooks.onResponse && hooks.onBeforeHandler);
+  const request = new Request("http://127.0.0.1:8787/api/copilotkit/info");
+  const ctx = {
+    request,
+    path: "/api/copilotkit/info",
+    runtime: {} as never,
+    route: { method: "info" } as never,
+    response: pristine.json({ version: "x" }, { status: 200 }),
+  };
+  try {
+    globalThis.Response = SwappedResponse as typeof Response;
+    const rewritten = await hooks.onResponse(ctx);
+    assert.ok(
+      rewritten instanceof SwappedResponse,
+      "the rewrite must be built from the current global constructor",
+    );
+    assert.equal((await rewritten.json()).threadEndpoints.mutations, true);
+    const onBeforeHandler = hooks.onBeforeHandler as unknown as (input: unknown) => Promise<never>;
+    await assert.rejects(
+      ownerContext.run("local-user", () =>
+        onBeforeHandler({
+          request: new Request(`http://127.0.0.1:8787/api/copilotkit/threads?agentId=default`),
+          path: "/api/copilotkit/threads",
+          runtime: {} as never,
+          route: { method: "threads/list" } as never,
+        }),
+      ),
+      (thrown: unknown) =>
+        thrown instanceof SwappedResponse &&
+        thrown instanceof pristine &&
+        (thrown as Response).status === 200,
+    );
+  } finally {
+    globalThis.Response = pristine;
+  }
 });
 
 test("threads/clear and threads/subscribe are denied instead of half-working", async () => {
