@@ -120,7 +120,11 @@ export interface AgentIdentity {
   tone: "warm" | "concise" | "thoughtful";
   avatar?: "sky" | "sand" | "lilac";
   showChatUpdates?: boolean;
+  /** The language the assistant replies in: "auto" follows each user message. */
+  language?: AgentLanguage;
 }
+/** Supported assistant reply languages. "auto" mirrors the user's language. */
+export type AgentLanguage = "auto" | "zh" | "en" | "ja" | "ko" | "de" | "fr" | "es";
 export interface AgentWorkspace {
   tasks: AgentTask[];
   goals: Goal[];

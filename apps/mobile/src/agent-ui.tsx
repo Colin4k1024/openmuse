@@ -25,6 +25,7 @@ import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
 import type { Artifact, BrowserSession } from "../../../packages/domain/src";
 import type {
   AgentArtifact,
+  AgentLanguage,
   AgentMemory,
   AgentTask,
   Evidence,
@@ -34,6 +35,18 @@ import type {
   RunEvent,
 } from "../../../packages/domain/src/agent";
 import { useAgentWorkspace } from "./agent-workspace";
+
+const languageOptions: Array<{ value: AgentLanguage; label: string }> = [
+  { value: "auto", label: "Auto" },
+  { value: "zh", label: "中文" },
+  { value: "en", label: "English" },
+  { value: "ja", label: "日本語" },
+  { value: "ko", label: "한국어" },
+  { value: "de", label: "Deutsch" },
+  { value: "fr", label: "Français" },
+  { value: "es", label: "Español" },
+];
+
 import { ActivityScreen, ConnectionsScreen } from "./screens";
 import {
   Button,
@@ -1719,30 +1732,124 @@ export function NotificationsSheet() {
   );
 }
 export function AppsScreen() {
-  const { navigate, open } = useWorkspace();
+  const { navigate, open, api } = useWorkspace();
   const { data, mutate } = useAgentWorkspace();
   const [query, setQuery] = useState("");
   const [settings, setSettings] = useState(false);
   const [name, setName] = useState(data?.identity.name || "OpenFuse");
   const [tone, setTone] = useState(data?.identity.tone || "warm");
   const [avatar, setAvatar] = useState(data?.identity.avatar || "sky");
+  const [language, setLanguage] = useState(data?.identity.language || "auto");
+  const [modelId, setModelId] = useState("");
+  const [modelEndpoint, setModelEndpoint] = useState("");
+  const [modelKey, setModelKey] = useState("");
+  const [modelNote, setModelNote] = useState("");
   const [showChatUpdates, setShowChatUpdates] = useState(data?.identity.showChatUpdates !== false);
   const [memory, setMemory] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  // The saved model settings: loaded once the sheet opens; saving stays
+  // disabled until then so a load failure or a fast typist can never wipe
+  // values that are still on disk.
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [modelLoaded, setModelLoaded] = useState(false);
+  const [hasSavedKey, setHasSavedKey] = useState(false);
+  const [envOverrides, setEnvOverrides] = useState<string[]>([]);
   useEffect(() => {
     if (data?.identity) {
       setName(data.identity.name);
       setTone(data.identity.tone);
       setAvatar(data.identity.avatar || "sky");
       setShowChatUpdates(data.identity.showChatUpdates !== false);
+      setLanguage(data.identity.language || "auto");
     }
   }, [
     data?.identity.name,
     data?.identity.tone,
     data?.identity.avatar,
     data?.identity.showChatUpdates,
+    data?.identity.language,
   ]);
+  useEffect(() => {
+    if (!settingsOpen || modelLoaded) return;
+    void api
+      .request<{
+        model?: string;
+        openaiBaseUrl?: string;
+        hasApiKey?: boolean;
+        envOverrides?: string[];
+        restartRequired?: boolean;
+      }>("/api/agent/model-settings")
+      .then((saved) => {
+        setModelId(saved.model ?? "");
+        setModelEndpoint(saved.openaiBaseUrl ?? "");
+        setHasSavedKey(Boolean(saved.hasApiKey));
+        setEnvOverrides(saved.envOverrides ?? []);
+        setModelLoaded(true);
+      })
+      .catch((e) => {
+        // Load failures surface instead of silently enabling a wipe.
+        setError(errorText(e));
+      });
+  }, [settingsOpen, modelLoaded, api]);
+  async function saveModelSettings(resetToSample = false) {
+    setBusy(true);
+    setError("");
+    setModelNote("");
+    try {
+      const saved = await api.request<{ restartRequired: boolean }>(
+        "/api/agent/model-settings",
+        resetToSample
+          ? {
+              agentBackend: "sample" as const,
+              model: "",
+              openaiBaseUrl: "",
+              clearOpenaiApiKey: true,
+            }
+          : {
+              model: modelId.trim(),
+              openaiBaseUrl: modelEndpoint.trim(),
+              // Blank keeps the stored key: the UI never sees the real value.
+              ...(modelKey.trim() ? { openaiApiKey: modelKey.trim() } : {}),
+              ...(modelKey.trim() || modelId.trim() || hasSavedKey
+                ? { agentBackend: "model" as const }
+                : {}),
+            },
+        "PUT",
+      );
+      setModelKey("");
+      setHasSavedKey(!resetToSample && Boolean(modelKey.trim() || hasSavedKey));
+      const desktop = (
+        globalThis as {
+          openfuseDesktop?: { restartServer: () => Promise<{ ok: boolean; error?: string }> };
+        }
+      ).openfuseDesktop;
+      if (desktop) {
+        setModelNote("Saved. Restarting the assistant…");
+        void desktop
+          .restartServer()
+          .then((result) => {
+            if (result?.ok === false) {
+              setError(result.error || "The assistant could not be restarted.");
+              setModelNote("");
+            }
+          })
+          .catch((e) => {
+            setError(e instanceof Error ? e.message : String(e));
+            setModelNote("");
+          });
+      } else if (saved.restartRequired) {
+        setModelNote("Saved. Restart the API server to apply the model.");
+      } else {
+        setModelNote("Saved.");
+      }
+      return saved;
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  }
   async function save(path: string, body: unknown) {
     setBusy(true);
     setError("");
@@ -1809,7 +1916,13 @@ export function AppsScreen() {
             />
           ))}
       </Card>
-      <Button onPress={() => setSettings(!settings)}>
+      <Button
+        onPress={() => {
+          const next = !settings;
+          setSettings(next);
+          setSettingsOpen(next);
+        }}
+      >
         {settings ? "Close agent settings" : "Personality & memory"}
       </Button>
       {settings && (
@@ -1842,6 +1955,19 @@ export function AppsScreen() {
                 </Button>
               ))}
             </View>
+            <Text style={[s.small, { fontWeight: "600", color: colors.text }]}>Reply language</Text>
+            <View style={[s.row, { gap: 8, flexWrap: "wrap" }]}>
+              {languageOptions.map((item) => (
+                <Button
+                  key={item.value}
+                  small
+                  primary={language === item.value}
+                  onPress={() => setLanguage(item.value)}
+                >
+                  {item.label}
+                </Button>
+              ))}
+            </View>
             <CheckRow
               label="Show background updates in chat"
               checked={showChatUpdates}
@@ -1855,10 +1981,71 @@ export function AppsScreen() {
               busy={busy}
               disabled={!name.trim()}
               onPress={() =>
-                void save("/identity", { name: name.trim(), tone, avatar, showChatUpdates })
+                void save("/identity", {
+                  name: name.trim(),
+                  tone,
+                  avatar,
+                  showChatUpdates,
+                  language,
+                })
               }
             >
               Save preferences
+            </Button>
+          </Card>
+          <Card style={{ gap: 12 }}>
+            <SectionHeading title="Assistant model" />
+            <Text style={s.muted}>
+              The bot replies with a model you configure: any OpenAI-compatible endpoint works,
+              including a local one. Leave everything empty to keep the guided sample assistant.
+            </Text>
+            <Field
+              label="Model ID"
+              value={modelId}
+              onChangeText={setModelId}
+              placeholder="openai/gpt-4o-mini"
+              autoCapitalize="none"
+              autoCorrect={false}
+            />
+            <Field
+              label="OpenAI-compatible endpoint (optional)"
+              value={modelEndpoint}
+              onChangeText={setModelEndpoint}
+              placeholder="http://127.0.0.1:11434/v1"
+              autoCapitalize="none"
+              autoCorrect={false}
+            />
+            <Field
+              label={hasSavedKey ? "API key (saved — leave blank to keep)" : "API key"}
+              value={modelKey}
+              onChangeText={setModelKey}
+              placeholder={hasSavedKey ? "••••••••" : "sk-…"}
+              autoCapitalize="none"
+              autoCorrect={false}
+              secureTextEntry
+            />
+            {envOverrides.length > 0 && (
+              <Text style={s.small}>
+                {`These environment variables override the settings file, so saved values will not apply: ${envOverrides.join(", ")}.`}
+              </Text>
+            )}
+            {modelNote ? <Text style={s.small}>{modelNote}</Text> : null}
+            <Button
+              busy={busy}
+              disabled={
+                !modelLoaded ||
+                (!modelId.trim() && !modelKey.trim() && !modelEndpoint.trim() && !hasSavedKey)
+              }
+              onPress={() => void saveModelSettings()}
+            >
+              Save model
+            </Button>
+            <Button
+              busy={busy}
+              disabled={!modelLoaded}
+              onPress={() => void saveModelSettings(true)}
+            >
+              Reset to sample assistant
             </Button>
           </Card>
           <Card style={{ gap: 12 }}>

@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { chmodSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { Hono } from "hono";
 import { z } from "zod";
 import type {
@@ -7,10 +8,102 @@ import type {
   AgentNotification,
 } from "../../../../packages/domain/src/agent.ts";
 import { createTaskSchema } from "../../../../packages/domain/src/agent.ts";
+import { type AgentModelSettings, agentSettingsFileFor, environmentOverrides } from "../config.ts";
 import { AppError } from "../errors.ts";
 import type { AgentService } from "./service.ts";
 
 const text = z.string().trim().min(1).max(4000);
+
+const modelSettingsSchema = z.object({
+  agentBackend: z.enum(["sample", "model"]).optional(),
+  model: z
+    .string()
+    .trim()
+    .max(200)
+    .refine((value) => value === "" || /^[A-Za-z0-9/._:-]+$/.test(value), {
+      message: "model contains unsupported characters",
+    })
+    .optional(),
+  openaiBaseUrl: z
+    .string()
+    .trim()
+    .max(2048)
+    .refine(
+      (value) => {
+        if (value === "") return true;
+        try {
+          const url = new URL(value);
+          return (
+            (url.protocol === "http:" || url.protocol === "https:") &&
+            url.hostname.length > 0 &&
+            !url.username &&
+            !url.password &&
+            !url.search &&
+            !url.hash
+          );
+        } catch {
+          return false;
+        }
+      },
+      { message: "openaiBaseUrl must be a plain http(s) URL without credentials" },
+    )
+    .optional(),
+  // An empty or omitted key KEEPS the stored one (the UI never sees the real
+  // value, so it cannot echo it back); clearOpenaiApiKey removes it.
+  openaiApiKey: z.string().trim().max(4096).optional(),
+  clearOpenaiApiKey: z.boolean().optional(),
+});
+
+/** The settings file content on disk, with the API key masked for display. */
+function maskSettings(settings: AgentModelSettings) {
+  const key = settings.openaiApiKey;
+  const masked = key
+    ? key.length <= 8
+      ? "•".repeat(key.length)
+      : `${key.slice(0, 4)}…${key.slice(-4)}`
+    : undefined;
+  return { ...settings, openaiApiKey: masked };
+}
+
+/** Atomic 0600 write: a crash can never leave a truncated settings file. */
+function persistSettings(settings: AgentModelSettings, dataDir: string) {
+  const target = agentSettingsFileFor(dataDir);
+  mkdirSync(dataDir, { recursive: true });
+  const temporary = `${target}.tmp`;
+  writeFileSync(temporary, `${JSON.stringify(settings, null, 2)}\n`, { mode: 0o600 });
+  chmodSync(temporary, 0o600);
+  renameSync(temporary, target);
+}
+
+function readSettings(dataDir: string): AgentModelSettings {
+  try {
+    const parsed = JSON.parse(readFileSync(agentSettingsFileFor(dataDir), "utf8"));
+    return parsed && typeof parsed === "object" ? (parsed as AgentModelSettings) : {};
+  } catch (error) {
+    // Consistent with the config loader: a corrupt file is loud, a missing
+    // one is normal.
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT")
+      console.warn("[OpenFuse] agent-settings.json could not be read; using defaults");
+    return {};
+  }
+}
+
+/** Whether the disk settings differ from what this process booted with. */
+function restartRequired(service: AgentService, settings: AgentModelSettings): boolean {
+  // Keys that the environment overrides can never be applied by a restart,
+  // so a pending difference on those must not nag forever.
+  const overridden = new Set(environmentOverrides());
+  const differs = (fileValue: unknown, envValue: string | undefined, envKey: string) =>
+    overridden.has(envKey) ? false : fileValue !== (envValue || undefined);
+  return (
+    differs(settings.agentBackend, process.env.AGENT_BACKEND, "AGENT_BACKEND") ||
+    differs(settings.model, process.env.MODEL, "MODEL") ||
+    differs(settings.openaiBaseUrl, process.env.OPENAI_BASE_URL, "OPENAI_BASE_URL") ||
+    // Compare the value, not just presence: a rotated key must report a
+    // pending restart while the old one is still live.
+    differs(settings.openaiApiKey, process.env.OPENAI_API_KEY, "OPENAI_API_KEY")
+  );
+}
 const memorySchema = z.object({ text, source: z.string().trim().min(1).max(200).optional() });
 const goalPatchSchema = z.object({
   status: z.enum(["active", "paused", "completed"]).optional(),
@@ -140,6 +233,7 @@ export function agentRoutes(service: AgentService): Hono<{ Variables: { owner: s
         tone: z.enum(["warm", "concise", "thoughtful"]),
         avatar: z.enum(["sky", "sand", "lilac"]).optional(),
         showChatUpdates: z.boolean().optional(),
+        language: z.enum(["auto", "zh", "en", "ja", "ko", "de", "fr", "es"]).optional(),
       })
       .parse(await c.req.json());
     const owner = c.get("owner");
@@ -153,6 +247,75 @@ export function agentRoutes(service: AgentService): Hono<{ Variables: { owner: s
     );
     if (!identity) throw new AppError("Agent identity changed; refresh and try again", 409);
     return c.json(identity);
+  });
+  // Model configuration for installs without shell access (the desktop app).
+  // Reads come from the file (masked); a write persists and takes effect on
+  // the next server start — the desktop shell restarts it automatically.
+  // The settings are install-global, so writes are limited to single-user
+  // deployments (sample mode, or an explicitly loopback host); a remote
+  // multi-owner server must not let one owner repoint everyone's model.
+  const settingsFile = () => agentSettingsFileFor(service.config.dataDir);
+  const writableDeployment =
+    service.config.mode === "sample" ||
+    ["127.0.0.1", "localhost", "::1"].includes(service.config.host);
+  app.get("/model-settings", (c) => {
+    const settings = readSettings(service.config.dataDir);
+    return c.json({
+      ...maskSettings(settings),
+      hasApiKey: Boolean(settings.openaiApiKey),
+      restartRequired: restartRequired(service, settings),
+      envOverrides: environmentOverrides(),
+    });
+  });
+  app.put("/model-settings", async (c) => {
+    if (!writableDeployment)
+      throw new AppError(
+        "Model settings are install-global and can only be changed on a local, single-user deployment",
+        403,
+      );
+    const body = modelSettingsSchema.parse(await c.req.json());
+    const previous = readSettings(service.config.dataDir);
+    // Blank/omitted fields CLEAR model and endpoint; the API key is kept
+    // unless a new value arrives. A value equal to the current MASK also
+    // means "unchanged" — a client that echoes the masked read-back (the
+    // UI shows it as a placeholder) must never overwrite the real key.
+    const submittedKey = body.openaiApiKey?.trim();
+    const currentMask = maskSettings(previous).openaiApiKey;
+    let apiKey = previous.openaiApiKey;
+    if (body.clearOpenaiApiKey) apiKey = undefined;
+    else if (submittedKey && submittedKey !== currentMask) apiKey = submittedKey;
+    // A PUT that changes nothing must not wipe the saved configuration:
+    // with every field omitted the current settings are echoed back.
+    const emptyRequest =
+      body.agentBackend === undefined &&
+      body.model === undefined &&
+      body.openaiBaseUrl === undefined &&
+      body.openaiApiKey === undefined &&
+      !body.clearOpenaiApiKey;
+    const clean: AgentModelSettings = emptyRequest
+      ? previous
+      : {
+          ...(body.agentBackend ? { agentBackend: body.agentBackend } : {}),
+          ...(body.model ? { model: body.model } : {}),
+          ...(body.openaiBaseUrl ? { openaiBaseUrl: body.openaiBaseUrl } : {}),
+          ...(apiKey ? { openaiApiKey: apiKey } : {}),
+        };
+    // A model backend without a model id would boot an unconfigured
+    // assistant; reject before persisting.
+    if (clean.agentBackend === "model" && !clean.model)
+      throw new AppError("The model backend requires a model id", 422);
+    try {
+      if (!emptyRequest) persistSettings(clean, service.config.dataDir);
+    } catch (error) {
+      console.error("[OpenFuse] model settings write failed", error);
+      throw new AppError("Model settings could not be saved", 500);
+    }
+    return c.json({
+      ...maskSettings(clean),
+      hasApiKey: Boolean(clean.openaiApiKey),
+      restartRequired: restartRequired(service, clean),
+      envOverrides: environmentOverrides(),
+    });
   });
   app.get("/notifications", async (c) =>
     c.json(await service.db.list<AgentNotification>(c.get("owner"), "notifications")),

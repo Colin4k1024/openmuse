@@ -27,6 +27,67 @@ if (existsSync(".env")) {
 // and any deployment-specific sampling rate. Config loads before runtime imports.
 process.env.COPILOTKIT_TELEMETRY_SAMPLE_RATE ??= "1";
 
+/**
+ * User-editable model configuration for installs without shell access (the
+ * desktop app). Loaded from DATA_DIR/agent-settings.json — plain JSON so the
+ * settings UI can read and write it — and applied only where the environment
+ * has no explicit value: env vars always win.
+ */
+export interface AgentModelSettings {
+  agentBackend?: "sample" | "model";
+  model?: string;
+  openaiBaseUrl?: string;
+  openaiApiKey?: string;
+}
+
+const agentSettingsFile = "agent-settings.json";
+
+/** The settings file inside an explicit data dir. */
+export function agentSettingsFileFor(dataDir: string): string {
+  return resolve(dataDir, agentSettingsFile);
+}
+
+export function agentSettingsPath(cwd = process.cwd()): string {
+  const dataDir = resolve(process.env.DATA_DIR?.trim() || defaultDataDir(cwd));
+  return agentSettingsFileFor(dataDir);
+}
+
+export function readAgentModelSettings(cwd = process.cwd()): AgentModelSettings {
+  try {
+    const file = readFileSync(agentSettingsPath(cwd), "utf8");
+    const parsed = JSON.parse(file) as AgentModelSettings;
+    return parsed && typeof parsed === "object" ? parsed : {};
+  } catch (error) {
+    // A corrupt settings file (partial write, manual edit) falls back to
+    // defaults loudly, not silently.
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT")
+      console.warn("[OpenFuse] agent-settings.json could not be read; using defaults");
+    return {};
+  }
+}
+
+function applyAgentModelSettings(): void {
+  const settings = readAgentModelSettings();
+  if (settings.agentBackend) process.env.AGENT_BACKEND ??= settings.agentBackend;
+  if (settings.model?.trim()) process.env.MODEL ??= settings.model.trim();
+  if (settings.openaiBaseUrl?.trim()) process.env.OPENAI_BASE_URL ??= settings.openaiBaseUrl.trim();
+  if (settings.openaiApiKey?.trim()) process.env.OPENAI_API_KEY ??= settings.openaiApiKey.trim();
+}
+const modelEnvKeys = ["AGENT_BACKEND", "MODEL", "OPENAI_BASE_URL", "OPENAI_API_KEY"] as const;
+const overridesFromEnvironment: string[] = modelEnvKeys.filter(
+  (key) => process.env[key] !== undefined,
+);
+applyAgentModelSettings();
+
+/**
+ * Model-related variables that were explicitly set in the environment before
+ * settings.json applied: those win over the settings file, so a user saving
+ * different settings would see no effect. Surfaced by the settings API.
+ */
+export function environmentOverrides(): string[] {
+  return [...overridesFromEnvironment];
+}
+
 export interface Config {
   mode: "sample" | "live";
   port: number;

@@ -1,0 +1,291 @@
+// OpenFuse desktop main process. Boots the local API server as a child of
+// the bundled Node runtime, serves the exported web bundle on loopback, and
+// presents it in a native window. Saving model settings in the app asks the
+// main process (via the preload bridge) to restart the API server so the
+// new model configuration applies without a manual relaunch.
+const { spawn } = require("node:child_process");
+const { createReadStream, existsSync, statSync } = require("node:fs");
+const { createServer } = require("node:http");
+const { extname, join, normalize, sep } = require("node:path");
+const { app, BrowserWindow, Menu, ipcMain } = require("electron");
+
+const resourceRoot = join(__dirname, "..");
+const API_PORT = 8787;
+const WEB_PORT = 8081;
+// The API child owns the settings file; a quit/restart mid-write could
+// truncate it, so shutdown waits (bounded) for the child to exit cleanly.
+const SHUTDOWN_TIMEOUT_MS = 8000;
+
+let apiChild;
+let mainWindow;
+// True while a stop/quit is in flight: crash recovery must not respawn then.
+let stopping = false;
+// Serializes restarts: stop (await exit, bounded) then start, so a second
+// restart request waits instead of racing into EADDRINUSE.
+let restartChain = Promise.resolve();
+
+function startApiServer() {
+  if (apiChild) return;
+  // spawn can also throw synchronously (bad path types); the crash-recovery
+  // respawn path must not turn that into an uncaught exception in main.
+  try {
+    apiChild = spawn(join(resourceRoot, "node"), [join(resourceRoot, "server", "entry.js")], {
+      cwd: app.getPath("userData"),
+      env: {
+        ...process.env,
+        HOST: "127.0.0.1",
+        PORT: String(API_PORT),
+        DATA_DIR: join(app.getPath("userData"), "data"),
+        ALLOWED_ORIGINS: `http://localhost:${WEB_PORT},http://127.0.0.1:${WEB_PORT}`,
+        DO_NOT_TRACK: process.env.DO_NOT_TRACK ?? "",
+      },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+  } catch (error) {
+    apiChild = undefined;
+    process.stdout.write(`[api] could not start: ${error?.message ?? error}\n`);
+    return;
+  }
+  // Bound the forwarded output: the packaged app logs go to the unified
+  // log, and the child can be chatty.
+  const forward = (stream, prefix) => {
+    stream.on("data", (chunk) => {
+      const text = String(chunk).slice(0, 2000).trimEnd();
+      if (text) process.stdout.write(`${prefix}${text}\n`);
+    });
+  };
+  forward(apiChild.stdout, "[api] ");
+  forward(apiChild.stderr, "[api:err] ");
+  const child = apiChild;
+  // A failed spawn (missing/non-executable bundled node) emits 'error';
+  // without a listener that crashes the Electron main process.
+  child.on("error", (error) => {
+    apiChild = undefined;
+    process.stdout.write(`[api] could not start: ${error.message}\n`);
+  });
+  child.on("exit", (code) => {
+    apiChild = undefined;
+    // Recovery: an unexpected crash (not a requested stop or quit) restarts
+    // the assistant once after a short backoff, so a single bad crash does
+    // not leave the app without its backend.
+    if (code !== 0 && code !== null && !stopping) {
+      process.stdout.write(`[api] exited with code ${code}; restarting\n`);
+      setTimeout(() => {
+        if (!apiChild && !stopping) startApiServer();
+      }, 1500).unref?.();
+    }
+  });
+}
+
+async function stopApiServer() {
+  stopping = true;
+  const child = apiChild;
+  apiChild = undefined;
+  try {
+    if (!child || child.exitCode !== null || child.signalCode !== null) return;
+    const exited = new Promise((resolve) => child.once("exit", resolve));
+    child.kill("SIGTERM");
+    const timeout = new Promise((resolve) => {
+      const timer = setTimeout(() => resolve(true), SHUTDOWN_TIMEOUT_MS);
+      timer.unref?.();
+    });
+    const timedOut = await Promise.race([exited.then(() => false), timeout]);
+    if (timedOut === true) child.kill("SIGKILL");
+    await exited;
+  } finally {
+    // Also covers the early-return path: a stuck-true flag would disable
+    // crash recovery for the rest of the session.
+    stopping = false;
+  }
+}
+
+async function waitForApi(attempts = 150) {
+  for (let i = 0; i < attempts; i += 1) {
+    try {
+      const response = await fetch(`http://127.0.0.1:${API_PORT}/api/health`);
+      if (response.ok) return true;
+    } catch {
+      /* not up yet */
+    }
+    await new Promise((resolve) => setTimeout(resolve, 200));
+  }
+  return false;
+}
+
+const contentTypes = {
+  ".html": "text/html; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".json": "application/json; charset=utf-8",
+  ".svg": "image/svg+xml",
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".woff": "font/woff",
+  ".woff2": "font/woff2",
+  ".ttf": "font/ttf",
+  ".map": "application/json; charset=utf-8",
+  ".webmanifest": "application/manifest+json",
+  ".ico": "image/x-icon",
+};
+
+function startWebServer() {
+  const root = join(resourceRoot, "web");
+  const server = createServer((incoming, response) => {
+    const url = new URL(incoming.url ?? "/", `http://127.0.0.1:${WEB_PORT}`);
+    let file = join(root, normalize(decodeURIComponent(url.pathname)).replace(/^(\.\.[/\\])+/, ""));
+    // Compare against root + separator so a sibling directory such as
+    // "web-evil" cannot pass the prefix check.
+    if (!file.startsWith(root + sep)) {
+      response.writeHead(403).end();
+      return;
+    }
+    if (!existsSync(file) || statSync(file).isDirectory()) file = join(root, "index.html");
+    response.writeHead(200, {
+      "content-type": contentTypes[extname(file)] ?? "application/octet-stream",
+      "cache-control": extname(file) === ".html" ? "no-store" : "public, max-age=3600",
+    });
+    // A read error must degrade to a 404, not crash the main process.
+    createReadStream(file)
+      .on("error", () => {
+        if (!response.headersSent) response.writeHead(404);
+        response.end();
+      })
+      .pipe(response);
+  });
+  server.on("error", (error) => {
+    process.stdout.write(`[web] server error: ${error.message}\n`);
+  });
+  server.listen(WEB_PORT, "127.0.0.1");
+}
+
+function createWindow() {
+  mainWindow = new BrowserWindow({
+    width: 1280,
+    height: 860,
+    minWidth: 720,
+    minHeight: 560,
+    title: "OpenFuse",
+    show: false,
+    autoHideMenuBar: false,
+  });
+  mainWindow.once("ready-to-show", () => mainWindow.show());
+  mainWindow.on("closed", () => {
+    mainWindow = undefined;
+  });
+  void mainWindow.loadURL(`http://127.0.0.1:${WEB_PORT}`);
+}
+
+function buildMenu() {
+  Menu.setApplicationMenu(
+    Menu.buildFromTemplate([
+      {
+        label: app.name,
+        submenu: [
+          { role: "about" },
+          { type: "separator" },
+          {
+            label: "Reload Assistant",
+            accelerator: "CmdOrCtrl+R",
+            click: () => void restartApiAndReload(),
+          },
+          { type: "separator" },
+          { role: "quit" },
+        ],
+      },
+      { role: "editMenu" },
+      { role: "viewMenu" },
+      { role: "windowMenu" },
+    ]),
+  );
+}
+
+let pendingRestarts = 0;
+async function restartApiAndReload() {
+  // The chain link catches its own failure so one failed restart can never
+  // poison the chain (a rejected .then propagates forever otherwise).
+  // pendingRestarts counts QUEUED+in-flight links so quit defers correctly
+  // even when several restarts overlap. The failure is per-call (closure):
+  // a later successful restart must report success, not a stale error, and
+  // overlapping callers must never read each other's errors.
+  let failure = "";
+  pendingRestarts += 1;
+  restartChain = restartChain
+    .then(async () => {
+      await stopApiServer();
+      startApiServer();
+      const ready = await waitForApi();
+      if (!ready) throw new Error("the assistant did not become healthy");
+      mainWindow?.reload();
+      // Delivered after the fresh page exists: a send before reload is
+      // destroyed with the old renderer.
+    })
+    .catch((error) => {
+      failure = error?.message ?? String(error);
+      process.stdout.write(`[api] restart failed: ${failure}\n`);
+      if (mainWindow?.webContents) {
+        mainWindow.webContents.once("did-finish-load", () => {
+          mainWindow?.webContents.send("api-unavailable");
+        });
+        mainWindow.reload();
+      }
+    })
+    .finally(() => {
+      pendingRestarts -= 1;
+    });
+  await restartChain;
+  return failure;
+}
+
+ipcMain.handle("restart-server", async () => {
+  const error = await restartApiAndReload();
+  return error ? { ok: false, error } : { ok: true };
+});
+
+async function shutdownThenQuit() {
+  await restartChain.catch(() => {});
+  await stopApiServer();
+  app.quit();
+}
+
+const gotLock = app.requestSingleInstanceLock();
+if (!gotLock) {
+  app.quit();
+} else {
+  app.on("second-instance", () => {
+    if (mainWindow) {
+      if (mainWindow.isMinimized()) mainWindow.restore();
+      mainWindow.focus();
+    }
+  });
+  app.whenReady().then(() => {
+    buildMenu();
+    startWebServer();
+    startApiServer();
+    createWindow();
+    void waitForApi().then((ready) => {
+      if (!ready) {
+        process.stdout.write("[api] not healthy at startup\n");
+        mainWindow?.webContents.reload();
+      }
+    });
+    app.on("activate", () => {
+      if (!BrowserWindow.getAllWindows().length) createWindow();
+    });
+  });
+  // Shutdown waits for any in-flight restart AND the API child, so a
+  // settings write is never cut mid-file. A quit guard stops repeated
+  // Cmd+Q from starting concurrent shutdowns.
+  let quitting = false;
+  const quitOnce = () => {
+    if (quitting) return;
+    quitting = true;
+    void shutdownThenQuit();
+  };
+  app.on("window-all-closed", quitOnce);
+  app.on("before-quit", (event) => {
+    if (apiChild || pendingRestarts > 0) {
+      event.preventDefault();
+      quitOnce();
+    }
+  });
+}
