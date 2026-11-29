@@ -16,7 +16,6 @@ const { app, BrowserWindow, Menu, ipcMain, powerSaveBlocker } = require("electro
 // scheduled.
 let powerBlockerId;
 
-
 const resourceRoot = join(__dirname, "..");
 const API_PORT = 8787;
 const WEB_PORT = 8081;
