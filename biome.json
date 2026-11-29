@@ -13,6 +13,7 @@
       "!**/.openmuse",
       "!**/.mimosa",
       "!**/.video_agent",
+      "!**/build",
       "!**/artifacts"
     ]
   },
