@@ -168,6 +168,21 @@ function WorkspaceApp({ token }: { token: string }) {
     const timer = setTimeout(() => setToast(""), 5500);
     return () => clearTimeout(timer);
   }, [toast]);
+  // Desktop shell: a failed assistant restart arrives as an IPC event (the
+  // page was just reloaded, so in-flight state is gone). Surface it instead
+  // of leaving a silently broken window.
+  useEffect(() => {
+    const desktop = (
+      globalThis as {
+        openfuseDesktop?: { onApiUnavailable?: (callback: () => void) => () => void };
+      }
+    ).openfuseDesktop;
+    return desktop?.onApiUnavailable?.(() =>
+      setError(
+        "The assistant server is unavailable. Use Reload Assistant (\u2318R) from the app menu to try again.",
+      ),
+    );
+  }, []);
   const navigate = useCallback(
     (next: Section) =>
       setSection(next === "today" ? "chat" : next === "connections" ? "apps" : next),

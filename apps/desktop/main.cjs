@@ -25,6 +25,9 @@ const SHUTDOWN_TIMEOUT_MS = 8000;
 
 let apiChild;
 let mainWindow;
+// Set when the local web server fails (e.g. the port is taken): the window
+// then shows an explanatory page instead of a blank one.
+let webServerFailure = "";
 // True while a stop/quit is in flight: crash recovery must not respawn then.
 let stopping = false;
 // Serializes restarts: stop (await exit, bounded) then start, so a second
@@ -174,8 +177,35 @@ function startWebServer() {
   });
   server.on("error", (error) => {
     process.stdout.write(`[web] server error: ${error.message}\n`);
+    webServerFailure =
+      `The app window could not be served: ${error.message}. ` +
+      `Another program is probably using port ${WEB_PORT} — quit it, then reopen OpenFuse.`;
+    if (mainWindow) void mainWindow.loadURL(failurePage(webServerFailure));
   });
   server.listen(WEB_PORT, "127.0.0.1");
+}
+
+/** A local, always-available page for failures that leave the UI dead. */
+function failurePage(detail) {
+  const html = `<!doctype html>
+<html><head><meta charset="utf-8"><title>OpenFuse</title>
+<style>
+  body { font-family: -apple-system, system-ui, sans-serif; margin: 0; min-height: 100vh;
+         display: flex; align-items: center; justify-content: center; background: #fafafa; color: #132631; }
+  main { max-width: 480px; padding: 24px; }
+  h1 { font-size: 22px; font-weight: 600; }
+  p { line-height: 1.55; color: #4a5a63; }
+  code { background: #eceff1; padding: 1px 5px; border-radius: 4px; }
+</style></head>
+<body><main>
+  <h1>The assistant could not start</h1>
+  <p>${detail}</p>
+  <p>Diagnostics are written to the unified log: open <b>Console.app</b> and search for
+     <code>[api]</code>, or launch OpenFuse from Terminal to watch them live.</p>
+  <p>Quit and reopen OpenFuse to try again. If the problem persists, deleting
+     <code>~/Library/Application Support/openfuse-desktop</code> resets all local data.</p>
+</main></body></html>`;
+  return `data:text/html;charset=utf-8,${encodeURIComponent(html)}`;
 }
 
 function createWindow() {
@@ -197,7 +227,9 @@ function createWindow() {
   mainWindow.on("closed", () => {
     mainWindow = undefined;
   });
-  void mainWindow.loadURL(`http://127.0.0.1:${WEB_PORT}`);
+  void mainWindow.loadURL(
+    webServerFailure ? failurePage(webServerFailure) : `http://127.0.0.1:${WEB_PORT}`,
+  );
 }
 
 function buildMenu() {
@@ -289,9 +321,13 @@ if (!gotLock) {
     startApiServer();
     createWindow();
     void waitForApi().then((ready) => {
-      if (!ready) {
+      if (!ready && !webServerFailure) {
         process.stdout.write("[api] not healthy at startup\n");
-        mainWindow?.webContents.reload();
+        // A silent reload loop of a broken page tells the user nothing;
+        // show what failed and where the logs are instead.
+        void mainWindow?.loadURL(
+          failurePage("The local API server did not become healthy in time."),
+        );
       }
     });
     app.on("activate", () => {
