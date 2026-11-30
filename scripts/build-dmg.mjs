@@ -6,11 +6,11 @@
 //   4. assemble OpenFuse.app from the Electron runtime + server + web + deps
 //   5. wrap it in a drag-to-Applications DMG (hdiutil)
 //
-// Prerequisites: node tarball at /tmp/openfuse-dmg/node.tar.gz and the
-// Electron zip at /tmp/electron-dl/electron.zip (both cached locally; see
-// docs/LOCAL-THREADS.md for mirrors when the default CDNs stall).
+// Prerequisites: network access to github.com on first run — the pinned
+// Electron runtime (below) is downloaded once into build/electron/ and
+// reused. Everything else comes from the working tree.
 import { spawnSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 const root = process.cwd();
@@ -20,7 +20,59 @@ const app = join(dmgRoot, "OpenFuse.app");
 const contents = join(app, "Contents");
 const resources = join(contents, "Resources");
 
-const ELECTRON_DIR = "/tmp/electron-dl/extracted/Electron.app";
+// Pinned runtime: the build is reproducible only if every machine packages
+// the same Electron. Checksums are from the release's SHASUMS256.txt; a
+// mismatch deletes the cached zip instead of packaging a stale artifact.
+const ELECTRON_VERSION = "35.7.5";
+const ELECTRON_SHA256 = {
+  arm64: "2fe3a3cfad607a8c1627f6f2bb9834f959c665ef575b663206db11929634b92f",
+  x64: "48a426bb5df999dd46c0700261a1a7f572b17581c4c0d1c28afade5ae600cdc9",
+};
+const electronCache = join(build, "electron");
+const ELECTRON_DIR = join(electronCache, "Electron.app");
+
+function ensureElectron() {
+  if (existsSync(ELECTRON_DIR)) return;
+  const arch = process.arch;
+  const expected = ELECTRON_SHA256[arch];
+  if (!expected) throw new Error(`no pinned Electron checksum for darwin-${arch}`);
+  mkdirSync(electronCache, { recursive: true });
+  const zip = join(electronCache, `electron-v${ELECTRON_VERSION}-darwin-${arch}.zip`);
+  if (!existsSync(zip)) {
+    console.log(`   downloading Electron ${ELECTRON_VERSION} (darwin-${arch})`);
+    run("curl", [
+      "-fSL",
+      "-o",
+      zip,
+      `https://github.com/electron/electron/releases/download/v${ELECTRON_VERSION}/electron-v${ELECTRON_VERSION}-darwin-${arch}.zip`,
+    ]);
+  }
+  const actual = spawnSync("shasum", ["-a", "256", zip], { encoding: "utf8" })
+    .stdout?.split(" ")[0];
+  if (actual !== expected) {
+    rmSync(zip, { force: true });
+    throw new Error(`Electron zip checksum mismatch: expected ${expected}, got ${actual}`);
+  }
+  // ditto -xk (not unzip): preserves the framework's relative symlinks.
+  run("ditto", ["-xk", zip, electronCache]);
+}
+
+// The server graph uses JSON import attributes, which need Node >= 20.10
+// inside the Electron binary. Assert here so a stale runtime fails at
+// build time, not at packaged-app runtime (invisible to tests/typecheck).
+function assertElectronNode() {
+  const result = spawnSync(join(ELECTRON_DIR, "Contents/MacOS/Electron"), ["-p", "process.versions.node"], {
+    encoding: "utf8",
+    env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
+  });
+  const nodeVersion = result.stdout?.trim().split("\n").at(-1) ?? "";
+  const [major, minor] = nodeVersion.split(".").map(Number);
+  if (!nodeVersion || major < 20 || (major === 20 && minor < 10))
+    throw new Error(
+      `Electron ${ELECTRON_VERSION} bundles Node ${nodeVersion || "unreadable"}; >= 20.10 is required`,
+    );
+  console.log(`   Electron bundles Node ${nodeVersion}`);
+}
 const run = (command, args, options = {}) => {
   const result = spawnSync(command, args, { stdio: "inherit", ...options });
   if (result.status !== 0) throw new Error(`${command} ${args.join(" ")} failed`);
@@ -63,7 +115,8 @@ run("pnpm", ["install", "--frozen-lockfile", "--force", "--reporter=append-only"
 console.log("4/6 assembling OpenFuse.app");
 rmSync(dmgRoot, { recursive: true, force: true });
 mkdirSync(resources, { recursive: true });
-if (!existsSync(ELECTRON_DIR)) throw new Error("missing Electron.app");
+ensureElectron();
+assertElectronNode();
 // ditto (not cpSync): it copies .app bundles the way macOS expects —
 // preserving the framework's RELATIVE symlinks. cpSync materializes them
 // as absolute links into the build cache, which dangle on any other
