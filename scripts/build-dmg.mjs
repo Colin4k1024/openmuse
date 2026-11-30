@@ -47,8 +47,9 @@ function ensureElectron() {
       `https://github.com/electron/electron/releases/download/v${ELECTRON_VERSION}/electron-v${ELECTRON_VERSION}-darwin-${arch}.zip`,
     ]);
   }
-  const actual = spawnSync("shasum", ["-a", "256", zip], { encoding: "utf8" })
-    .stdout?.split(" ")[0];
+  const actual = spawnSync("shasum", ["-a", "256", zip], { encoding: "utf8" }).stdout?.split(
+    " ",
+  )[0];
   if (actual !== expected) {
     rmSync(zip, { force: true });
     throw new Error(`Electron zip checksum mismatch: expected ${expected}, got ${actual}`);
@@ -61,10 +62,14 @@ function ensureElectron() {
 // inside the Electron binary. Assert here so a stale runtime fails at
 // build time, not at packaged-app runtime (invisible to tests/typecheck).
 function assertElectronNode() {
-  const result = spawnSync(join(ELECTRON_DIR, "Contents/MacOS/Electron"), ["-p", "process.versions.node"], {
-    encoding: "utf8",
-    env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
-  });
+  const result = spawnSync(
+    join(ELECTRON_DIR, "Contents/MacOS/Electron"),
+    ["-p", "process.versions.node"],
+    {
+      encoding: "utf8",
+      env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
+    },
+  );
   const nodeVersion = result.stdout?.trim().split("\n").at(-1) ?? "";
   const [major, minor] = nodeVersion.split(".").map(Number);
   if (!nodeVersion || major < 20 || (major === 20 && minor < 10))

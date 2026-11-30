@@ -59,10 +59,7 @@ async function replyLanguage(
 }
 
 /** The user's chosen reply language as a system-prompt instruction; mirrors each message by default. */
-export async function replyLanguageInstruction(
-  db: SettingsStore,
-  owner: string,
-): Promise<string> {
+export async function replyLanguageInstruction(db: SettingsStore, owner: string): Promise<string> {
   const language = await replyLanguage(db, owner);
   if (!language) return "";
   return ` Reply in ${replyLanguageNames[language]} unless the person explicitly writes in another language.`;
@@ -114,8 +111,7 @@ const sampleReplies: Record<
       `ローカルカレンダーに ${events} 件の予定があります。カレンダーを開いて詳細を確認するか、書類の処理をお任せください。`,
     greeting:
       "どんなことを手伝いましょうか？許可申請書の準備、ウェブサイトの監視、支出の整理ができます。自由な依頼には Apps でモデルを接続してください。",
-    noPdfMail:
-      "PDF 付きのメールがまだありません。先にメールを開いて書類を選んでください。",
+    noPdfMail: "PDF 付きのメールがまだありません。先にメールを開いて書類を選んでください。",
     permissionSlipTitle: "許可申請書に記入する",
     permissionSlipFound:
       "許可申請書が見つかりました。コピーを用意し、必要な情報をお尋ねします。ここで進行を見るか、レビューできるようになってから戻ってきてください。",
