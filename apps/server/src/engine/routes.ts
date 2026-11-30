@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { chmodSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { Hono } from "hono";
 import { z } from "zod";
 import type {
@@ -323,13 +323,31 @@ export function agentRoutes(service: AgentService): Hono<{ Variables: { owner: s
   const writableDeployment =
     service.config.mode === "sample" ||
     ["127.0.0.1", "localhost", "::1"].includes(service.config.host);
-  app.get("/model-settings", (c) => {
+  app.get("/model-settings", async (c) => {
     const settings = readSettings(service.config.dataDir);
+    // First-run signal for the onboarding wizard (issue #32): no settings
+    // file and the identity is still the untouched default. (ensure()
+    // creates a default identity eagerly, so "record exists" cannot
+    // distinguish a fresh install.)
+    const identity = await service.db.get<AgentIdentity>(
+      c.get("owner"),
+      "agent-settings",
+      "identity",
+    );
+    const untouchedDefault =
+      identity &&
+      identity.name === "OpenFuse" &&
+      identity.tone === "warm" &&
+      !identity.language &&
+      !identity.avatar &&
+      identity.showChatUpdates === undefined;
+    const firstRun = !existsSync(settingsFile()) && (!identity || untouchedDefault);
     return c.json({
       ...maskSettings(settings),
       hasApiKey: Boolean(settings.openaiApiKey),
       restartRequired: restartRequired(service, settings),
       envOverrides: environmentOverrides(),
+      firstRun,
     });
   });
   app.put("/model-settings", async (c) => {
