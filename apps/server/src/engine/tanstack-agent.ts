@@ -20,14 +20,18 @@ import { map, mergeMap, type Observable } from "rxjs";
 import { z } from "zod";
 import { MODEL_MAX_RETRIES } from "../config.ts";
 
+/** Explains the provider/model form, including the OpenAI-compatible gateway pattern. */
+export function invalidModelString(spec: string) {
+  return new Error(
+    `Invalid model string "${spec}". Use the provider/model form: "openai/gpt-5", "anthropic/claude-sonnet-4.5", or "google/gemini-2.5-pro". OpenAI-compatible endpoints (DeepSeek, Ollama, gateways) use "openai/<model>" plus the endpoint field — e.g. "openai/deepseek-chat" with https://api.deepseek.com; endpoints without the Responses API also need OPENAI_CHAT_COMPLETIONS=true in the data directory's .env.`,
+  );
+}
+
 // Same "provider/model" strings, env vars and base URL formats as the AI SDK resolver in
 // @copilotkit/runtime. Each provider SDK retries transient failures up to MODEL_MAX_RETRIES times.
 function adapter(spec: string) {
   const [, provider = "", model = ""] = spec.trim().match(/^([^/:]*)[/:](.*)$/) ?? [];
-  if (!provider || !model.trim())
-    throw new Error(
-      `Invalid model string "${spec}". Use "openai/gpt-5", "anthropic/claude-sonnet-4.5", or "google/gemini-2.5-pro".`,
-    );
+  if (!provider || !model.trim()) throw invalidModelString(spec);
   const id = model.trim();
   switch (provider.toLowerCase()) {
     case "openai":
