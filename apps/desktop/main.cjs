@@ -187,6 +187,11 @@ function createWindow() {
     title: "OpenFuse",
     show: false,
     autoHideMenuBar: false,
+    webPreferences: {
+      // Registers the openfuseDesktop bridge (restartServer / platform /
+      // onApiUnavailable). Packaged next to main.cjs in Resources/app.
+      preload: join(__dirname, "preload.cjs"),
+    },
   });
   mainWindow.once("ready-to-show", () => mainWindow.show());
   mainWindow.on("closed", () => {
