@@ -209,6 +209,16 @@ export function agentRoutes(service: AgentService): Hono<{ Variables: { owner: s
       .parse(await c.req.json());
     return c.json(await service.controlMonitor(c.get("owner"), c.req.param("id"), action));
   });
+  // Routines (issue #34): natural-language recurring tasks.
+  app.post("/routines", async (c) =>
+    c.json(await service.createRoutine(c.get("owner"), await c.req.json()), 201),
+  );
+  app.post("/routines/:id/control", async (c) => {
+    const { action } = z
+      .object({ action: z.enum(["pause", "resume", "delete"]) })
+      .parse(await c.req.json());
+    return c.json(await service.controlRoutine(c.get("owner"), c.req.param("id"), action));
+  });
   app.get("/digests", async (c) => c.json(await service.digests(c.get("owner"))));
   app.post("/digests", async (c) =>
     c.json(await service.createDigest(c.get("owner"), await c.req.json()), 201),

@@ -14,7 +14,9 @@ import {
   type Idea,
   type Monitor,
   monitorInputSchema,
+  type Routine,
   type RunEvent,
+  routineInputSchema,
 } from "../../../../packages/domain/src/agent.ts";
 import type {
   ActionProposal,
@@ -33,6 +35,7 @@ import type { Files } from "../files.ts";
 import type { GitHubAuth } from "../github-auth.ts";
 import { backgroundFailure } from "../log.ts";
 import type { McpManager } from "../mcp.ts";
+import { assertValidTimeZone, nextRoutineRun } from "../routines.ts";
 import { SearchService } from "../search.ts";
 import type { WorkspaceService } from "../workspace.ts";
 import {
@@ -105,6 +108,8 @@ export class AgentService {
         await this.activateMonitor(owner, value);
       for (const { owner, value } of await this.db.scan<DigestRecord>("digests"))
         await this.activateDigest(owner, value);
+      for (const { owner } of await this.db.scan<Routine>("routines"))
+        await this.reconcileRoutines(owner);
       for (const { owner, value } of await this.db.scan<Idea>("ideas"))
         if (
           value.status === "accepted" &&
@@ -149,11 +154,12 @@ export class AgentService {
   }
   async snapshot(owner: string): Promise<AgentWorkspace> {
     await this.ensure(owner);
-    const [tasks, goals, monitors, ideas, memories, artifacts, notifications, identity] =
+    const [tasks, goals, monitors, routines, ideas, memories, artifacts, notifications, identity] =
       await Promise.all([
         this.db.list<AgentTask>(owner, "tasks"),
         this.db.list<Goal>(owner, "goals"),
         this.db.list<Monitor>(owner, "monitors"),
+        this.db.list<Routine>(owner, "routines"),
         this.db.list<Idea>(owner, "ideas"),
         this.db.list<AgentMemory>(owner, "memories"),
         this.db.list<AgentArtifact>(owner, "agent-artifacts"),
@@ -165,6 +171,7 @@ export class AgentService {
       tasks,
       goals,
       monitors,
+      routines,
       ideas,
       memories,
       artifacts,
@@ -735,6 +742,96 @@ export class AgentService {
       if (queued) return saved;
     }
     throw new AppError("The watch changed while updating. Try again.", 409);
+  }
+  // ---- Routines (issue #34): recurring natural-language tasks on a
+  // daily/weekly wall-clock schedule. Unlike monitors there is no persistent
+  // task: each firing creates a fresh, idempotency-keyed agent task, so a
+  // restart or a mid-run crash can never lose or duplicate a run.
+  async routines(owner: string) {
+    return this.db.list<Routine>(owner, "routines");
+  }
+  async createRoutine(owner: string, raw: unknown, idempotencyKey?: string) {
+    const input = routineInputSchema.parse(raw);
+    try {
+      assertValidTimeZone(input.schedule.timeZone);
+    } catch (error) {
+      throw new AppError(error instanceof Error ? error.message : "Unknown timezone", 422);
+    }
+    const id = idempotencyKey ? hash(`routine:${idempotencyKey}`) : randomUUID();
+    const existing = await this.db.get<Routine>(owner, "routines", id);
+    if (existing) return existing;
+    const routine: Routine = {
+      id,
+      title: input.title,
+      prompt: input.prompt,
+      schedule: input.schedule,
+      status: "active",
+      nextRunAt: nextRoutineRun(input.schedule),
+      createdAt: date(),
+    };
+    await this.db.insertIfAbsent(owner, "routines", routine);
+    return routine;
+  }
+  async controlRoutine(owner: string, id: string, action: "pause" | "resume" | "delete") {
+    const routine = await this.db.get<Routine>(owner, "routines", id);
+    if (!routine) throw new AppError("Routine not found", 404);
+    if (action === "delete") {
+      await this.db.remove(owner, "routines", id);
+      return { ok: true };
+    }
+    if (action === "pause")
+      return (
+        (await this.db.compareAndSwap<Routine>(owner, "routines", id, {}, { status: "paused" })) ??
+        routine
+      );
+    // Resume recomputes the next slot from now: missed windows never
+    // backfire as a burst of catch-up runs.
+    const next = nextRoutineRun(routine.schedule);
+    return (
+      (await this.db.compareAndSwap<Routine>(
+        owner,
+        "routines",
+        id,
+        {},
+        { status: "active", nextRunAt: next },
+      )) ?? routine
+    );
+  }
+  /**
+   * Materializes due routine runs as tasks. Called by every maintenance pass
+   * (boot + every minute), which is what makes schedules survive restarts.
+   * The task id is derived from the routine id and the scheduled instant, so
+   * a crash between task creation and advancing the schedule retries the same
+   * task instead of duplicating it.
+   */
+  async reconcileRoutines(owner: string) {
+    for (const routine of await this.db.list<Routine>(owner, "routines")) {
+      if (routine.status !== "active") continue;
+      if (Date.parse(routine.nextRunAt) > Date.now()) continue;
+      const firedAt = routine.nextRunAt;
+      const task = await this.createTask(
+        owner,
+        {
+          kind: "routine",
+          title: routine.title,
+          prompt: routine.prompt,
+          input: { routineId: routine.id, firedAt },
+        },
+        `routine:${routine.id}:${firedAt}`,
+      );
+      const next = nextRoutineRun(routine.schedule, new Date(Date.parse(firedAt)));
+      // Advance from the fired slot (not from now): a long outage replays
+      // each missed slot once, in order, instead of collapsing them.
+      const advanced = await this.db.compareAndSwap<Routine>(
+        owner,
+        "routines",
+        routine.id,
+        { status: "active", nextRunAt: firedAt },
+        { status: "active", nextRunAt: next, lastRunAt: firedAt, lastTaskId: task.id },
+      );
+      if (!advanced && task.status === "queued") {
+      }
+    }
   }
   async refreshIdeas(owner: string) {
     const w = await this.workspace.snapshot(owner);

@@ -34,6 +34,7 @@ import type {
   Goal,
   Idea,
   Monitor,
+  Routine,
   RunEvent,
 } from "../../../packages/domain/src/agent";
 import { useAgentWorkspace } from "./agent-workspace";
@@ -1195,9 +1196,12 @@ export function GoalsScreen() {
   const [adding, setAdding] = useState<string>();
   const [selectedGoal, setSelectedGoal] = useState<string>();
   const [selectedMonitor, setSelectedMonitor] = useState<string>();
+  const [selectedRoutine, setSelectedRoutine] = useState<string>();
   const [showAll, setShowAll] = useState(false);
   const goal = data?.goals.find((item) => item.id === selectedGoal);
   const monitor = data?.monitors.find((item) => item.id === selectedMonitor);
+  const routine = data?.routines.find((item) => item.id === selectedRoutine);
+  const routines = data?.routines || [];
   const monitors = data?.monitors || [];
   return (
     <View style={{ gap: 22 }}>
@@ -1250,6 +1254,52 @@ export function GoalsScreen() {
           <Button small onPress={() => setShowAll(!showAll)}>
             {showAll ? "Show less" : `Show ${monitors.length - 3} more`}
           </Button>
+        )}
+      </View>
+      <View style={{ height: 1, backgroundColor: colors.line }} />
+      <View style={{ gap: 8 }}>
+        <View style={[s.between, { marginBottom: 5 }]}>
+          <View style={[s.row, { gap: 10 }]}>
+            <View
+              style={{
+                width: 16,
+                height: 16,
+                borderRadius: 8,
+                borderWidth: 5,
+                borderColor: "#F4E8D4",
+                backgroundColor: "#C99034",
+              }}
+            />
+            <Text style={[s.heading, { color: "#A97A26" }]}>Routines</Text>
+          </View>
+          <Button small icon={Plus} onPress={() => setAdding("Routine")}>
+            New routine
+          </Button>
+        </View>
+        {routines.map((item) => (
+          <Pressable
+            key={item.id}
+            accessibilityRole="button"
+            accessibilityLabel={`Open routine: ${item.title}`}
+            onPress={() => setSelectedRoutine(item.id)}
+            style={[s.row, { gap: 12, paddingVertical: 13 }]}
+          >
+            <Square size={21} color="#A7AAAC" />
+            <View style={{ flex: 1, gap: 4 }}>
+              <Text style={s.text}>{item.title}</Text>
+              <Text numberOfLines={1} style={s.muted}>
+                {item.status === "active"
+                  ? `${item.schedule.kind === "daily" ? "Daily" : "Weekly"} at ${item.schedule.time}${item.schedule.timeZone && item.schedule.timeZone !== "local" ? ` · ${item.schedule.timeZone}` : ""}`
+                  : "Paused"}
+              </Text>
+            </View>
+            <ChevronRight size={18} color="#A3A6A8" />
+          </Pressable>
+        ))}
+        {!routines.length && (
+          <Text style={[s.muted, { paddingVertical: 10 }]}>
+            Recurring work on a schedule — “every morning, summarize my calendar”.
+          </Text>
         )}
       </View>
       <View style={{ height: 1, backgroundColor: colors.line }} />
@@ -1317,11 +1367,19 @@ export function GoalsScreen() {
       ))}
       {adding && (
         <Sheet
-          title={adding === "Tracking" ? "Track something" : "Create a goal"}
+          title={
+            adding === "Tracking"
+              ? "Track something"
+              : adding === "Routine"
+                ? "New routine"
+                : "Create a goal"
+          }
           onClose={() => setAdding(undefined)}
         >
           {adding === "Tracking" ? (
             <MonitorForm onDone={() => setAdding(undefined)} />
+          ) : adding === "Routine" ? (
+            <RoutineForm onDone={() => setAdding(undefined)} />
           ) : (
             <GoalForm category={adding} onDone={() => setAdding(undefined)} />
           )}
@@ -1335,6 +1393,11 @@ export function GoalsScreen() {
       {monitor && (
         <Sheet title={monitor.title} onClose={() => setSelectedMonitor(undefined)}>
           <MonitorCard monitor={monitor} onOpenTask={() => setSelectedMonitor(undefined)} />
+        </Sheet>
+      )}
+      {routine && (
+        <Sheet title={routine.title} onClose={() => setSelectedRoutine(undefined)}>
+          <RoutineCard routine={routine} onOpenTask={() => setSelectedRoutine(undefined)} />
         </Sheet>
       )}
     </View>
@@ -1599,6 +1662,154 @@ function MonitorForm({ onDone }: { onDone: () => void }) {
       >
         Start tracking
       </Button>
+    </Card>
+  );
+}
+function RoutineForm({ onDone }: { onDone: () => void }) {
+  const { mutate } = useAgentWorkspace();
+  const [title, setTitle] = useState("");
+  const [prompt, setPrompt] = useState("");
+  const [kind, setKind] = useState<"daily" | "weekly">("daily");
+  const [time, setTime] = useState("08:00");
+  const [weekday, setWeekday] = useState(1);
+  const [timeZone, setTimeZone] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  async function save() {
+    setBusy(true);
+    setError("");
+    try {
+      if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(time.trim()))
+        throw new Error("Use a 24-hour time like 08:00.");
+      await mutate("/routines", {
+        title: title.trim(),
+        prompt: prompt.trim(),
+        schedule: {
+          kind,
+          time: time.trim(),
+          ...(kind === "weekly" ? { weekday } : {}),
+          ...(timeZone.trim() ? { timeZone: timeZone.trim() } : {}),
+        },
+      });
+      onDone();
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <Card>
+      <Field
+        label="Routine name"
+        value={title}
+        onChangeText={setTitle}
+        placeholder="Morning briefing"
+      />
+      <Field
+        label="What should the assistant do?"
+        value={prompt}
+        onChangeText={setPrompt}
+        placeholder="Summarize today's calendar and unread mail"
+        multiline
+      />
+      <Text style={[s.small, { fontWeight: "600", color: colors.text }]}>Repeats</Text>
+      <View style={[s.row, { gap: 8 }]}>
+        {(["daily", "weekly"] as const).map((item) => (
+          <Button key={item} small primary={kind === item} onPress={() => setKind(item)}>
+            {statusLabel(item)}
+          </Button>
+        ))}
+      </View>
+      {kind === "weekly" && (
+        <View style={[s.row, { gap: 6, flexWrap: "wrap" }]}>
+          {["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map((day, index) => (
+            <Button key={day} small primary={weekday === index} onPress={() => setWeekday(index)}>
+              {day}
+            </Button>
+          ))}
+        </View>
+      )}
+      <Field
+        label="Local time (HH:MM)"
+        value={time}
+        onChangeText={setTime}
+        placeholder="08:00"
+        autoCapitalize="none"
+        autoCorrect={false}
+      />
+      <Field
+        label="Timezone (optional, IANA name; default is this server's)"
+        value={timeZone}
+        onChangeText={setTimeZone}
+        placeholder="Asia/Shanghai"
+        autoCapitalize="none"
+        autoCorrect={false}
+      />
+      <ErrorNotice error={error} />
+      <Button
+        primary
+        busy={busy}
+        disabled={!title.trim() || !prompt.trim()}
+        onPress={() => void save()}
+      >
+        Save routine
+      </Button>
+    </Card>
+  );
+}
+function RoutineCard({ routine, onOpenTask }: { routine: Routine; onOpenTask?: () => void }) {
+  const { mutate } = useAgentWorkspace();
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  async function act(action: string) {
+    setBusy(true);
+    setError("");
+    try {
+      await mutate(`/routines/${routine.id}/control`, { action });
+      if (action === "delete") onOpenTask?.();
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <Card style={{ gap: 13 }}>
+      <View style={s.between}>
+        <Text style={[s.heading, { flex: 1 }]}>{routine.title}</Text>
+        <Chip tint={colors.sky}>{routine.status === "active" ? "Active" : "Paused"}</Chip>
+      </View>
+      <Text selectable style={s.text}>
+        {routine.prompt}
+      </Text>
+      <Text style={s.small}>
+        {routine.schedule.kind === "daily" ? "Daily" : "Weekly"} at {routine.schedule.time}
+        {routine.schedule.kind === "weekly"
+          ? ` · ${["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][routine.schedule.weekday ?? 0]}`
+          : ""}
+        {routine.schedule.timeZone && routine.schedule.timeZone !== "local"
+          ? ` · ${routine.schedule.timeZone}`
+          : ""}
+      </Text>
+      <Text style={s.small}>
+        {routine.status === "active" ? `Next run: ${stamp(routine.nextRunAt)}` : "Paused"}
+        {routine.lastRunAt ? `\nLast run: ${stamp(routine.lastRunAt)}` : ""}
+      </Text>
+      <ErrorNotice error={error} />
+      <View style={[s.row, { gap: 8, flexWrap: "wrap" }]}>
+        <Button
+          small
+          busy={busy}
+          onPress={() => void act(routine.status === "active" ? "pause" : "resume")}
+        >
+          {routine.status === "active" ? "Pause" : "Resume"}
+        </Button>
+        <Button small danger busy={busy} onPress={() => void act("delete")}>
+          Delete
+        </Button>
+      </View>
+      {routine.lastTaskId ? <TaskLink taskId={routine.lastTaskId} onOpen={onOpenTask} /> : null}
     </Card>
   );
 }
