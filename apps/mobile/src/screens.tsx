@@ -1185,6 +1185,7 @@ export function ActivityScreen() {
   );
 }
 export function ConnectionsScreen({ query = "" }: { query?: string }) {
+  const { t } = useI18n();
   const { workspace: w, api, refresh, notify, open } = useWorkspace();
   const [selected, setSelected] = useState<string>();
   const [busy, setBusy] = useState(false);
@@ -1350,17 +1351,17 @@ export function ConnectionsScreen({ query = "" }: { query?: string }) {
                 </Button>
               )}
               <SettingsLine
-                label="Environment"
-                value={w.mode === "sample" ? "Local · example data" : "Live workspace"}
+                label={t("Environment")}
+                value={t(w.mode === "sample" ? "Local · example data" : "Live workspace")}
               />
               <SettingsLine
-                label="Assistant"
+                label={t("Assistant")}
                 value={
                   w.runtime.provider === "sample"
-                    ? "Guided workflows"
+                    ? t("Guided workflows")
                     : w.runtime.configured
-                      ? "Model connected"
-                      : "Model not configured"
+                      ? t("Model connected")
+                      : t("Model not configured")
                 }
               />
               <SettingsLine

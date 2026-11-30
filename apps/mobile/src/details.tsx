@@ -38,6 +38,7 @@ import { browserAddress, browserSite } from "./browser-address";
 import { ComputerSheet } from "./computer";
 import DateTimeEditor from "./DateTimeEditor";
 import { localDateTime, zonedInstant } from "./date-time";
+import { useI18n } from "./i18n";
 import PdfReader from "./PdfReader";
 import {
   Button,
@@ -58,6 +59,7 @@ import {
 } from "./ui";
 import { type Detail, useWorkspace } from "./workspace";
 export function Details({ detail }: { detail: Detail }) {
+  const { t } = useI18n();
   const { close, navigate } = useWorkspace();
   if (detail.type === "computer") return <ComputerSheet />;
   if (detail.type === "task") return <TaskDetail taskId={detail.taskId} />;
@@ -78,7 +80,11 @@ export function Details({ detail }: { detail: Detail }) {
   if (detail.type === "review") return <ReviewDetail initial={detail.action} />;
   if (detail.type === "browser") return <BrowserDetail initial={detail.browser} />;
   return (
-    <Sheet title="Your workspace" subtitle="A little room for everything." onClose={close}>
+    <Sheet
+      title={t("Your workspace")}
+      subtitle={t("A little room for everything.")}
+      onClose={close}
+    >
       {[
         { section: "mail" as const, title: "Mail", icon: MailIcon },
         { section: "calendar" as const, title: "Calendar", icon: CalendarDays },
@@ -101,6 +107,7 @@ export function Details({ detail }: { detail: Detail }) {
   );
 }
 function MailDetail({ mail: m }: { mail: Mail }) {
+  const { t } = useI18n();
   const { workspace: w, api, refresh, open, close } = useWorkspace();
   const [error, setError] = useState("");
   const [importing, setImporting] = useState("");
@@ -148,7 +155,7 @@ function MailDetail({ mail: m }: { mail: Mail }) {
       {loading && (
         <View style={[s.row, { gap: 10, paddingBottom: 20 }]}>
           <ActivityIndicator color={colors.blueDark} />
-          <Text style={s.muted}>Loading the conversation…</Text>
+          <Text style={s.muted}>{t("Loading the conversation…")}</Text>
         </View>
       )}
       {thread.map((message) => (
@@ -191,7 +198,7 @@ function MailDetail({ mail: m }: { mail: Mail }) {
         </Card>
       ))}
       <ErrorNotice error={error} />
-      {!!error && <Button onPress={() => setRetry(retry + 1)}>Reload conversation</Button>}
+      {!!error && <Button onPress={() => setRetry(retry + 1)}>{t("Reload conversation")}</Button>}
       <Button
         primary
         icon={Reply}
@@ -218,6 +225,7 @@ function MailDetail({ mail: m }: { mail: Mail }) {
   );
 }
 function EmailEditor({ draft }: { draft?: Partial<EmailDraft> & { id?: string } }) {
+  const { t } = useI18n();
   const { workspace: w, api, refresh, open, close, notify } = useWorkspace();
   const [to, setTo] = useState(draft?.to?.join(", ") || "");
   const [cc, setCc] = useState(draft?.cc?.join(", ") || "");
@@ -280,7 +288,7 @@ function EmailEditor({ draft }: { draft?: Partial<EmailDraft> & { id?: string } 
       onClose={close}
     >
       <Field
-        label="To"
+        label={t("To")}
         value={to}
         onChangeText={setTo}
         placeholder="person@example.com"
@@ -290,40 +298,40 @@ function EmailEditor({ draft }: { draft?: Partial<EmailDraft> & { id?: string } 
       <View style={{ flexDirection: "row", gap: 16 }}>
         <View style={{ flex: 1 }}>
           <Field
-            label="Cc"
+            label={t("Cc")}
             value={cc}
             onChangeText={setCc}
-            placeholder="Optional"
+            placeholder={t("Optional")}
             autoCapitalize="none"
           />
         </View>
         <View style={{ flex: 1 }}>
           <Field
-            label="Bcc"
+            label={t("Bcc")}
             value={bcc}
             onChangeText={setBcc}
-            placeholder="Optional"
+            placeholder={t("Optional")}
             autoCapitalize="none"
           />
         </View>
       </View>
       <Field
-        label="Subject"
+        label={t("Subject")}
         value={subject}
         onChangeText={setSubject}
-        placeholder="What’s on your mind?"
+        placeholder={t("What’s on your mind?")}
       />
       <Field
-        label="Message"
+        label={t("Message")}
         value={body}
         onChangeText={setBody}
         multiline
-        placeholder="Start your message…"
+        placeholder={t("Start your message…")}
         style={{ minHeight: 210 }}
       />
       {w.files.length > 0 && (
         <Card style={{ padding: 16, marginBottom: 18 }}>
-          <Text style={[s.heading, { fontSize: 13, marginBottom: 5 }]}>Attachments</Text>
+          <Text style={[s.heading, { fontSize: 13, marginBottom: 5 }]}>{t("Attachments")}</Text>
           {w.files.map((f) => (
             <CheckRow
               key={f.id}
@@ -375,6 +383,7 @@ function EventEditor({
   draft?: EventDraft;
   neighbors?: CalendarEvent[];
 }) {
+  const { t } = useI18n();
   const seed = e || draft;
   const { workspace: w, api, open, close, refresh } = useWorkspace();
   const initialStart = new Date();
@@ -451,13 +460,13 @@ function EventEditor({
       onClose={close}
     >
       <Field
-        label="Event title"
+        label={t("Event title")}
         value={title}
         onChangeText={setTitle}
-        placeholder="What are you making time for?"
+        placeholder={t("What are you making time for?")}
       />
       <CheckRow
-        label="All-day event"
+        label={t("All-day event")}
         checked={allDay}
         onPress={() => {
           try {
@@ -479,46 +488,52 @@ function EventEditor({
         }}
       />
       <DateTimeEditor
-        label="Starts"
+        label={t("Starts")}
         value={start}
         onChange={setStart}
         timeZone={zone}
         allDay={allDay}
       />
-      <DateTimeEditor label="Ends" value={end} onChange={setEnd} timeZone={zone} allDay={allDay} />
+      <DateTimeEditor
+        label={t("Ends")}
+        value={end}
+        onChange={setEnd}
+        timeZone={zone}
+        allDay={allDay}
+      />
       {allDay && (
         <Text style={[s.small, { marginBottom: 15 }]}>
           The end date is the day after the last day of your event.
         </Text>
       )}
       <Field
-        label="Time zone"
+        label={t("Time zone")}
         value={zone}
         onChangeText={setZone}
         placeholder="America/Los_Angeles"
       />
       <Field
-        label="Location or meeting link"
+        label={t("Location or meeting link")}
         value={location}
         onChangeText={setLocation}
-        placeholder="Optional"
+        placeholder={t("Optional")}
       />
       <Field
-        label="Attendees"
+        label={t("Attendees")}
         value={attendees}
         onChangeText={setAttendees}
-        placeholder="Email addresses, separated by commas"
+        placeholder={t("Email addresses, separated by commas")}
       />
       <Field
-        label="Notes"
+        label={t("Notes")}
         value={description}
         onChangeText={setDescription}
         multiline
-        placeholder="Anything else to keep in mind?"
+        placeholder={t("Anything else to keep in mind?")}
       />
       {!!conflicts.length && (
         <Card style={{ backgroundColor: colors.orange, padding: 16, marginBottom: 16 }}>
-          <Text style={s.heading}>This time overlaps</Text>
+          <Text style={s.heading}>{t("This time overlaps")}</Text>
           {conflicts.map((c) => (
             <Text key={c.id} style={s.muted}>
               {c.title} · {timeLabel(c.start, c.timeZone)}–{timeLabel(c.end, c.timeZone)}
@@ -541,6 +556,7 @@ function EventEditor({
   );
 }
 function ReviewDetail({ initial }: { initial: ActionProposal }) {
+  const { t } = useI18n();
   const { workspace: w, api, refresh, close, open } = useWorkspace();
   const [local, setLocal] = useState(initial);
   const [busy, setBusy] = useState(false);
@@ -617,13 +633,13 @@ function ReviewDetail({ initial }: { initial: ActionProposal }) {
         </Chip>
       </View>
       <Card style={{ gap: 13 }}>
-        <ReviewLine label="Account" value={action.account || w.profile.email} />
+        <ReviewLine label={t("Account")} value={action.account || w.profile.email} />
         {email ? (
           <>
-            <ReviewLine label="To" value={arrayText(d.to)} />
-            <ReviewLine label="Cc" value={arrayText(d.cc) || "None"} />
-            <ReviewLine label="Bcc" value={arrayText(d.bcc) || "None"} />
-            <ReviewLine label="Subject" value={String(d.subject || "")} />
+            <ReviewLine label={t("To")} value={arrayText(d.to)} />
+            <ReviewLine label={t("Cc")} value={arrayText(d.cc) || "None"} />
+            <ReviewLine label={t("Bcc")} value={arrayText(d.bcc) || "None"} />
+            <ReviewLine label={t("Subject")} value={String(d.subject || "")} />
             <View style={s.divider} />
             <Text selectable style={[s.text, { lineHeight: 25 }]}>
               {String(d.body || "")}
@@ -640,16 +656,16 @@ function ReviewDetail({ initial }: { initial: ActionProposal }) {
                 );
               })
             ) : (
-              <Text style={s.muted}>No attachments</Text>
+              <Text style={s.muted}>{t("No attachments")}</Text>
             )}
           </>
         ) : (
           <>
-            <ReviewLine label="Event" value={String(d.title || "")} />
+            <ReviewLine label={t("Event")} value={String(d.title || "")} />
             {action.kind !== "calendar.delete" && (
               <>
                 <ReviewLine
-                  label="Starts"
+                  label={t("Starts")}
                   value={
                     d.allDay
                       ? String(d.start || "")
@@ -657,21 +673,21 @@ function ReviewDetail({ initial }: { initial: ActionProposal }) {
                   }
                 />
                 <ReviewLine
-                  label="Ends"
+                  label={t("Ends")}
                   value={
                     d.allDay
                       ? `${String(d.end || "")} (exclusive)`
                       : `${dateLabel(String(d.end || ""), { year: "numeric", month: "short", day: "numeric", timeZone: String(d.timeZone || "UTC") })} · ${timeLabel(String(d.end || ""), String(d.timeZone || "UTC"))}`
                   }
                 />
-                <ReviewLine label="Time zone" value={String(d.timeZone || "")} />
-                <ReviewLine label="All day" value={d.allDay ? "Yes" : "No"} />
-                <ReviewLine label="Location" value={String(d.location || "None")} />
-                <ReviewLine label="Attendees" value={arrayText(d.attendees) || "Just you"} />
-                <ReviewLine label="Notes" value={String(d.description || "None")} />
+                <ReviewLine label={t("Time zone")} value={String(d.timeZone || "")} />
+                <ReviewLine label={t("All day")} value={d.allDay ? "Yes" : "No"} />
+                <ReviewLine label={t("Location")} value={String(d.location || "None")} />
+                <ReviewLine label={t("Attendees")} value={arrayText(d.attendees) || "Just you"} />
+                <ReviewLine label={t("Notes")} value={String(d.description || "None")} />
               </>
             )}
-            <ReviewLine label="Calendar" value={String(d.calendarId || "primary")} />
+            <ReviewLine label={t("Calendar")} value={String(d.calendarId || "primary")} />
             <Text style={s.small}>
               {action.kind === "calendar.delete"
                 ? "This removes the event and may notify its attendees."
@@ -742,6 +758,7 @@ function ReviewLine({ label, value }: { label: string; value: string }) {
   );
 }
 function FileDetail({ file: f }: { file: Artifact }) {
+  const { t } = useI18n();
   const { api, refresh, open, close } = useWorkspace();
   const [values, setValues] = useState<Record<string, string | boolean>>(() =>
     Object.fromEntries(
@@ -803,14 +820,14 @@ function FileDetail({ file: f }: { file: Artifact }) {
           icon={Send}
           onPress={() => open({ type: "email", draft: { attachmentIds: [f.id] } })}
         >
-          Attach to email
+          {t("Attach to email")}
         </Button>
       </View>
       {f.fields && f.fields.length > 0 && (
         <Card>
-          <SectionHeading title="Fill this form" />
+          <SectionHeading title={t("Fill this form")} />
           <Text style={[s.muted, { marginBottom: 18 }]}>
-            Add your details below. Saving creates a new copy and keeps the original intact.
+            {t("Add your details below. Saving creates a new copy and keeps the original intact.")}
           </Text>
           {f.fields.map((field) =>
             field.type === "unsupported" ? (
@@ -847,6 +864,7 @@ function FileDetail({ file: f }: { file: Artifact }) {
   );
 }
 function BrowserDetail({ initial }: { initial: BrowserSession }) {
+  const { t } = useI18n();
   const { workspace: w, api, refresh, close, notify } = useWorkspace();
   const [local, setLocal] = useState(initial);
   const [url, setUrl] = useState(initial.url);
@@ -933,7 +951,7 @@ function BrowserDetail({ initial }: { initial: BrowserSession }) {
       <View style={[s.row, { gap: 10, marginBottom: 16 }]}>
         <View style={{ flex: 1 }}>
           <Field
-            label="Website address"
+            label={t("Website address")}
             value={url}
             onChangeText={setUrl}
             autoCapitalize="none"
@@ -949,11 +967,11 @@ function BrowserDetail({ initial }: { initial: BrowserSession }) {
       {loading ? (
         <View style={[s.row, { gap: 10, paddingVertical: 24 }]}>
           {error ? (
-            <Button onPress={() => setRetry(retry + 1)}>Retry connection</Button>
+            <Button onPress={() => setRetry(retry + 1)}>{t("Retry connection")}</Button>
           ) : (
             <>
               <ActivityIndicator color={colors.blueDark} />
-              <Text style={s.muted}>Connecting to your browser…</Text>
+              <Text style={s.muted}>{t("Connecting to your browser…")}</Text>
             </>
           )}
         </View>

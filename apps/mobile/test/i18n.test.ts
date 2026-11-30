@@ -48,3 +48,26 @@ test("every zh dictionary value is non-empty and keeps its placeholders", () => 
   assert.ok(dictish.includes("2"));
   assert.equal(translate("zh", "Unavailable: {error}", { error: "x" }), "不可用：x");
 });
+
+test("every static t() key in the app source has a zh translation", async () => {
+  const { readFileSync, readdirSync } = await import("node:fs");
+  const { fileURLToPath } = await import("node:url");
+  // Resolve against the app dir so the test works from any cwd.
+  const base = fileURLToPath(new URL("../", import.meta.url).href);
+  const sources = [
+    "App.tsx",
+    ...readdirSync(`${base}src/`)
+      .filter((f) => f.endsWith(".tsx"))
+      .map((f) => `src/${f}`),
+  ];
+  const keyPattern = /\bt\(\s*"((?:[^"\\]|\\.)*)"/g;
+  const missing: string[] = [];
+  for (const file of sources) {
+    const code = readFileSync(`${base}${file}`, "utf8");
+    for (const match of code.matchAll(keyPattern)) {
+      const key = match[1];
+      if (translate("zh", key) === key) missing.push(`${file}: ${key}`);
+    }
+  }
+  assert.deepEqual(missing, [], `untranslated zh keys:\n${missing.join("\n")}`);
+});

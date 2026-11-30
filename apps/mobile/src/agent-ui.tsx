@@ -119,6 +119,7 @@ export function TaskCard({
   compact?: boolean;
   onOpen?: () => void;
 }) {
+  const { t } = useI18n();
   const { open } = useWorkspace();
   const done = task.plan.filter((step) => step.status === "succeeded").length;
   const next = task.plan.find((step) => ["running", "waiting"].includes(step.status));
@@ -177,7 +178,7 @@ export function TaskCard({
         )}
         {waiting && (
           <Text style={[s.small, { color: colors.blueDark, fontWeight: "600" }]}>
-            {task.status === "waiting_approval" ? "Review requested" : "Your input is needed"}
+            {t(task.status === "waiting_approval" ? "Review requested" : "Your input is needed")}
           </Text>
         )}
       </Card>
@@ -200,6 +201,7 @@ export function ChatWork() {
   );
 }
 export function AgentActivityScreen() {
+  const { t } = useI18n();
   const { data } = useAgentWorkspace();
   const [filter, setFilter] = useState("All");
   const tasks = [...(data?.tasks || [])]
@@ -213,8 +215,8 @@ export function AgentActivityScreen() {
       <AgentStatus />
       <View style={[s.row, { gap: 8 }]}>
         {["All", "In progress", "Finished"].map((item) => (
-          <Button key={item} small primary={filter === item} onPress={() => setFilter(item)}>
-            {item}
+          <Button key={t(item)} small primary={filter === item} onPress={() => setFilter(item)}>
+            {t(item)}
           </Button>
         ))}
       </View>
@@ -224,11 +226,11 @@ export function AgentActivityScreen() {
       {!tasks.length && (
         <Empty
           icon={ListChecks}
-          title="A place for the work"
+          title={t("A place for the work")}
           detail="Delegate a task in Chat. Its plan, progress and results stay here."
         />
       )}
-      <SectionHeading title="Reviews & receipts" />
+      <SectionHeading title={t("Reviews & receipts")} />
       <ActivityScreen />
     </View>
   );
@@ -286,6 +288,7 @@ export function EvidenceList({ items }: { items: Evidence[] }) {
   );
 }
 export function TaskDetail({ taskId }: { taskId: string }) {
+  const { t } = useI18n();
   const { api, workspace, close, open, refresh: refreshWorkspace } = useWorkspace();
   const { data, mutate } = useAgentWorkspace();
   const [detail, setDetail] = useState<{
@@ -462,8 +465,10 @@ export function TaskDetail({ taskId }: { taskId: string }) {
           </View>
           {task.status === "waiting_approval" && (
             <Card style={{ backgroundColor: colors.lavender, gap: 12 }}>
-              <Text style={s.heading}>Ready for your review</Text>
-              <Text style={s.muted}>Review the exact action and account before it proceeds.</Text>
+              <Text style={s.heading}>{t("Ready for your review")}</Text>
+              <Text style={s.muted}>
+                {t("Review the exact action and account before it proceeds.")}
+              </Text>
               <Button primary busy={busy} onPress={() => void review()}>
                 Review action
               </Button>
@@ -495,11 +500,11 @@ export function TaskDetail({ taskId }: { taskId: string }) {
               )}
               {!fieldNames.length && (
                 <Field
-                  label="Your answer"
+                  label={t("Your answer")}
                   value={answer}
                   onChangeText={setAnswer}
                   multiline
-                  placeholder="Add the missing details…"
+                  placeholder={t("Add the missing details…")}
                 />
               )}
               {task.kind === "document" && !fieldNames.length && (
@@ -509,7 +514,7 @@ export function TaskDetail({ taskId }: { taskId: string }) {
                   </Button>
                   {showFieldJson && (
                     <Field
-                      label="Fields (JSON: field name to value)"
+                      label={t("Fields (JSON: field name to value)")}
                       value={fieldJson}
                       onChangeText={setFieldJson}
                       multiline
@@ -531,7 +536,7 @@ export function TaskDetail({ taskId }: { taskId: string }) {
           )}
           {!!task.plan.length && (
             <Card style={{ gap: 15 }}>
-              <Text style={s.heading}>Plan</Text>
+              <Text style={s.heading}>{t("Plan")}</Text>
               {task.plan.map((step, index) => (
                 <View key={step.id} style={[s.row, { gap: 10, alignItems: "flex-start" }]}>
                   <Text
@@ -614,11 +619,11 @@ export function TaskDetail({ taskId }: { taskId: string }) {
           ))}
           {!!task.evidence.length && (
             <View style={{ gap: 14 }}>
-              <Text style={s.heading}>Sources</Text>
+              <Text style={s.heading}>{t("Sources")}</Text>
               <EvidenceList items={task.evidence} />
             </View>
           )}
-          <Text style={s.heading}>Timeline</Text>
+          <Text style={s.heading}>{t("Timeline")}</Text>
           {detail?.events.map((event) => (
             <View
               key={event.id}
@@ -634,7 +639,7 @@ export function TaskDetail({ taskId }: { taskId: string }) {
             </View>
           ))}
           {!detail?.events.length && (
-            <Text style={s.muted}>The worker will record each step here.</Text>
+            <Text style={s.muted}>{t("The worker will record each step here.")}</Text>
           )}
         </View>
       )}
@@ -656,6 +661,7 @@ function display(value: unknown): string {
         : JSON.stringify(value, null, 2) || "";
 }
 export function ArtifactCard({ artifact }: { artifact: AgentArtifact }) {
+  const { t } = useI18n();
   const [expanded, setExpanded] = useState(false);
   if (artifact.kind === "finance") return <FinanceArtifact artifact={artifact} />;
   const rows = Object.entries(artifact.data);
@@ -663,7 +669,7 @@ export function ArtifactCard({ artifact }: { artifact: AgentArtifact }) {
     <Card style={{ gap: 13, backgroundColor: colors.card }}>
       <View style={s.between}>
         <Text style={s.heading}>{artifact.title}</Text>
-        <Chip>{statusLabel(artifact.kind)}</Chip>
+        <Chip>{t(statusLabel(artifact.kind))}</Chip>
       </View>
       <Text selectable style={s.muted}>
         {artifact.summary}
@@ -716,6 +722,7 @@ export function ArtifactCard({ artifact }: { artifact: AgentArtifact }) {
   );
 }
 function FinanceArtifact({ artifact }: { artifact: AgentArtifact }) {
+  const { t } = useI18n();
   const [details, setDetails] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const { mutate } = useAgentWorkspace();
@@ -821,15 +828,15 @@ function FinanceArtifact({ artifact }: { artifact: AgentArtifact }) {
         <View style={[s.row, { gap: 11, paddingHorizontal: 8, paddingTop: 13, paddingBottom: 4 }]}>
           <Text style={{ fontSize: 25 }}>💸</Text>
           <View style={{ flex: 1, gap: 2 }}>
-            <Text style={[s.text, { fontWeight: "600" }]}>Finance tracker</Text>
-            <Text style={s.small}>Spending, savings, and a plan for what’s next.</Text>
+            <Text style={[s.text, { fontWeight: "600" }]}>{t("Finance tracker")}</Text>
+            <Text style={s.small}>{t("Spending, savings, and a plan for what’s next.")}</Text>
           </View>
           <ChevronRight size={17} color={colors.muted} />
         </View>
       </Pressable>
       {details && (
         <View style={{ gap: 16, padding: 10 }}>
-          <Text style={s.label}>Where your money went</Text>
+          <Text style={s.label}>{t("Where your money went")}</Text>
           {categories.map((category) => {
             const row = record(category);
             if (!row) return null;
@@ -856,14 +863,14 @@ function FinanceArtifact({ artifact }: { artifact: AgentArtifact }) {
             Amounts use your source currency. This summary covers the imported dates.
           </Text>
           {goalSaved ? (
-            <Text style={s.text}>Your savings goal is saved in Goals.</Text>
+            <Text style={s.text}>{t("Your savings goal is saved in Goals.")}</Text>
           ) : (
             <View style={{ gap: 10 }}>
               <Field
-                label="Turn this into a savings goal"
+                label={t("Turn this into a savings goal")}
                 value={goalTitle}
                 onChangeText={setGoalTitle}
-                placeholder="What would you like to save for?"
+                placeholder={t("What would you like to save for?")}
               />
               <ErrorNotice error={goalError} />
               <Button
@@ -905,6 +912,7 @@ function FinanceArtifact({ artifact }: { artifact: AgentArtifact }) {
   );
 }
 export function DelegateSheet({ goalId, milestoneId }: { goalId?: string; milestoneId?: string }) {
+  const { t } = useI18n();
   const { workspace, close, open } = useWorkspace();
   const { data, delegate } = useAgentWorkspace();
   const goal = data?.goals.find((item) => item.id === goalId);
@@ -953,8 +961,8 @@ export function DelegateSheet({ goalId, milestoneId }: { goalId?: string; milest
   }
   return (
     <Sheet
-      title="Hand over an outcome"
-      subtitle="OpenFuse saves a plan and keeps working on the server."
+      title={t("Hand over an outcome")}
+      subtitle={t("OpenFuse saves a plan and keeps working on the server.")}
       onClose={close}
     >
       {milestoneId && (
@@ -972,7 +980,7 @@ export function DelegateSheet({ goalId, milestoneId }: { goalId?: string; milest
         ))}
       </View>
       <Field
-        label="What would you like done?"
+        label={t("What would you like done?")}
         value={prompt}
         onChangeText={setPrompt}
         multiline
@@ -986,7 +994,7 @@ export function DelegateSheet({ goalId, milestoneId }: { goalId?: string; milest
       />
       {kind === "document" && (
         <View style={{ gap: 8, marginBottom: 18 }}>
-          <Text style={s.heading}>Choose the email with the PDF</Text>
+          <Text style={s.heading}>{t("Choose the email with the PDF")}</Text>
           {workspace.mail
             .filter((mail) => mail.attachments.length)
             .map((mail) => (
@@ -1007,7 +1015,7 @@ export function DelegateSheet({ goalId, milestoneId }: { goalId?: string; milest
       {kind === "finance" && (
         <>
           <Field
-            label="Transaction CSV"
+            label={t("Transaction CSV")}
             value={csv}
             onChangeText={setCsv}
             multiline
@@ -1055,6 +1063,7 @@ export function DelegateSheet({ goalId, milestoneId }: { goalId?: string; milest
   );
 }
 export function IdeasScreen() {
+  const { t } = useI18n();
   const { data, mutate } = useAgentWorkspace();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -1074,7 +1083,7 @@ export function IdeasScreen() {
     <View style={{ gap: 20 }}>
       <AgentStatus />
       <View style={s.between}>
-        <Text style={s.small}>Inspired by your connected apps</Text>
+        <Text style={s.small}>{t("Inspired by your connected apps")}</Text>
         <Button small icon={RefreshCw} busy={busy} onPress={() => void refreshIdeas()}>
           Find ideas
         </Button>
@@ -1086,7 +1095,7 @@ export function IdeasScreen() {
       {!ideas.length && (
         <Empty
           icon={Lightbulb}
-          title="Room for a good idea"
+          title={t("Room for a good idea")}
           detail="Find ideas from the sources you have granted access to. Each suggestion includes its evidence."
         />
       )}
@@ -1095,7 +1104,7 @@ export function IdeasScreen() {
         .map((idea) => (
           <Card key={idea.id} style={{ gap: 7 }}>
             <Text style={s.heading}>{idea.title}</Text>
-            <Chip tint={colors.green}>Started</Chip>
+            <Chip tint={colors.green}>{t("Started")}</Chip>
             {!!idea.taskId && <TaskLink taskId={idea.taskId} />}
           </Card>
         ))}
@@ -1118,6 +1127,7 @@ function TaskLink({ taskId, onOpen }: { taskId: string; onOpen?: () => void }) {
   );
 }
 function IdeaCard({ idea }: { idea: Idea }) {
+  const { t } = useI18n();
   const { mutate } = useAgentWorkspace();
   const { open } = useWorkspace();
   const [expanded, setExpanded] = useState(false);
@@ -1167,7 +1177,7 @@ function IdeaCard({ idea }: { idea: Idea }) {
           <EvidenceList items={idea.evidence} />
           {editing && (
             <Field
-              label="What should OpenFuse do?"
+              label={t("What should OpenFuse do?")}
               value={prompt}
               onChangeText={setPrompt}
               multiline
@@ -1409,6 +1419,7 @@ export function GoalsScreen() {
   );
 }
 function GoalForm({ onDone, category }: { onDone: () => void; category?: string }) {
+  const { t } = useI18n();
   const { mutate } = useAgentWorkspace();
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
@@ -1438,19 +1449,19 @@ function GoalForm({ onDone, category }: { onDone: () => void; category?: string 
   return (
     <Card>
       <Field
-        label="Your goal"
+        label={t("Your goal")}
         value={title}
         onChangeText={setTitle}
-        placeholder="Build a three-month emergency fund"
+        placeholder={t("Build a three-month emergency fund")}
       />
       <Field
-        label="What does success look like?"
+        label={t("What does success look like?")}
         value={description}
         onChangeText={setDescription}
         multiline
       />
       <Field
-        label="Milestones (one per line)"
+        label={t("Milestones (one per line)")}
         value={milestones}
         onChangeText={setMilestones}
         multiline
@@ -1569,6 +1580,7 @@ function GoalCard({ goal, onOpenTask }: { goal: Goal; onOpenTask?: () => void })
   );
 }
 function MonitorForm({ onDone }: { onDone: () => void }) {
+  const { t } = useI18n();
   const { workspace } = useWorkspace();
   const { mutate } = useAgentWorkspace();
   const [title, setTitle] = useState("");
@@ -1605,28 +1617,28 @@ function MonitorForm({ onDone }: { onDone: () => void }) {
   return (
     <Card>
       <Field
-        label="What are you watching?"
+        label={t("What are you watching?")}
         value={title}
         onChangeText={setTitle}
-        placeholder="A table at my favorite restaurant"
+        placeholder={t("A table at my favorite restaurant")}
       />
       {workspace.mode === "sample" && (
         <CheckRow
           checked={sample}
-          label="Try the built-in availability page"
+          label={t("Try the built-in availability page")}
           onPress={() => setSample(!sample)}
         />
       )}
       {!sample && (
         <Field
-          label="Public page URL"
+          label={t("Public page URL")}
           value={url}
           onChangeText={setUrl}
           autoCapitalize="none"
           placeholder="https://example.com/product"
         />
       )}
-      <Text style={[s.small, { marginBottom: 10 }]}>Notify me when</Text>
+      <Text style={[s.small, { marginBottom: 10 }]}>{t("Notify me when")}</Text>
       <View style={[s.row, { gap: 7, flexWrap: "wrap", marginBottom: 16 }]}>
         {(["change", "contains", "price_below"] as const).map((item) => (
           <Button small primary={condition === item} key={item} onPress={() => setCondition(item)}>
@@ -1646,7 +1658,7 @@ function MonitorForm({ onDone }: { onDone: () => void }) {
         />
       )}
       <Field
-        label="Check every (minutes)"
+        label={t("Check every (minutes)")}
         value={interval}
         onChangeText={setInterval}
         keyboardType="number-pad"
@@ -1710,13 +1722,13 @@ function RoutineForm({ onDone }: { onDone: () => void }) {
         label={t("Routine name")}
         value={title}
         onChangeText={setTitle}
-        placeholder="Morning briefing"
+        placeholder={t("Morning briefing")}
       />
       <Field
         label={t("What should the assistant do?")}
         value={prompt}
         onChangeText={setPrompt}
-        placeholder="Summarize today's calendar and unread mail"
+        placeholder={t("Summarize today's calendar and unread mail")}
         multiline
       />
       <Text style={[s.small, { fontWeight: "600", color: colors.text }]}>{t("Repeats")}</Text>
@@ -1961,6 +1973,7 @@ export function NotificationsSheet() {
  * manual relaunch. Skippable: the sample assistant keeps working.
  */
 export function OnboardingSheet({ onDone }: { onDone: () => void }) {
+  const { t } = useI18n();
   const { api } = useWorkspace();
   const [modelId, setModelId] = useState("");
   const [modelEndpoint, setModelEndpoint] = useState("");
@@ -2013,8 +2026,8 @@ export function OnboardingSheet({ onDone }: { onDone: () => void }) {
   }
   return (
     <Sheet
-      title="Welcome — set up your assistant"
-      subtitle="A minute now saves a hunt through settings later. Everything is optional."
+      title={t("Welcome — set up your assistant")}
+      subtitle={t("A minute now saves a hunt through settings later. Everything is optional.")}
       onClose={onDone}
     >
       <Card style={{ gap: 12 }}>
@@ -2024,7 +2037,7 @@ export function OnboardingSheet({ onDone }: { onDone: () => void }) {
           guided sample assistant.
         </Text>
         <Field
-          label="Model ID"
+          label={t("Model ID")}
           value={modelId}
           onChangeText={setModelId}
           placeholder="openai/gpt-4o-mini"
@@ -2032,7 +2045,7 @@ export function OnboardingSheet({ onDone }: { onDone: () => void }) {
           autoCorrect={false}
         />
         <Field
-          label="OpenAI-compatible endpoint (optional)"
+          label={t("OpenAI-compatible endpoint (optional)")}
           value={modelEndpoint}
           onChangeText={setModelEndpoint}
           placeholder="http://127.0.0.1:11434/v1"
@@ -2040,7 +2053,7 @@ export function OnboardingSheet({ onDone }: { onDone: () => void }) {
           autoCorrect={false}
         />
         <Field
-          label="API key (optional)"
+          label={t("API key (optional)")}
           value={modelKey}
           onChangeText={setModelKey}
           placeholder="sk-…"
@@ -2050,16 +2063,18 @@ export function OnboardingSheet({ onDone }: { onDone: () => void }) {
         />
       </Card>
       <Card style={{ gap: 12 }}>
-        <SectionHeading title="Your agent" />
-        <Field label="Name" value={name} onChangeText={setName} placeholder="OpenFuse" />
+        <SectionHeading title={t("Your agent")} />
+        <Field label={t("Name")} value={name} onChangeText={setName} placeholder="OpenFuse" />
         <View style={[s.row, { gap: 8 }]}>
           {(["warm", "concise", "thoughtful"] as const).map((item) => (
             <Button key={item} small primary={tone === item} onPress={() => setTone(item)}>
-              {statusLabel(item)}
+              {t(statusLabel(item))}
             </Button>
           ))}
         </View>
-        <Text style={[s.small, { fontWeight: "600", color: colors.text }]}>Reply language</Text>
+        <Text style={[s.small, { fontWeight: "600", color: colors.text }]}>
+          {t("Reply language")}
+        </Text>
         <View style={[s.row, { gap: 8, flexWrap: "wrap" }]}>
           {languageOptions.map((item) => (
             <Button
@@ -2068,7 +2083,7 @@ export function OnboardingSheet({ onDone }: { onDone: () => void }) {
               primary={language === item.value}
               onPress={() => setLanguage(item.value)}
             >
-              {item.label}
+              {item.value === "auto" ? t("Auto") : item.label}
             </Button>
           ))}
         </View>
@@ -2077,10 +2092,10 @@ export function OnboardingSheet({ onDone }: { onDone: () => void }) {
       {note ? <Text style={s.small}>{note}</Text> : null}
       <View style={[s.row, { gap: 10 }]}>
         <Button primary busy={busy} onPress={() => void start()}>
-          Save and start
+          {t("Save and start")}
         </Button>
         <Button busy={busy} onPress={onDone}>
-          Skip for now
+          {t("Skip for now")}
         </Button>
       </View>
     </Sheet>
@@ -2382,13 +2397,13 @@ export function AppsScreen() {
     <View style={{ gap: 22 }}>
       <AgentStatus />
       <Field
-        label="Search apps"
+        label={t("Search apps")}
         value={query}
         onChangeText={setQuery}
-        placeholder="Search connectors"
+        placeholder={t("Search connectors")}
       />
       <ConnectionsScreen query={query} />
-      <Text style={s.heading}>On your computer</Text>
+      <Text style={s.heading}>{t("On your computer")}</Text>
       <Card style={{ paddingVertical: 3, backgroundColor: "#F4F5F6" }}>
         {shortcuts
           .filter((item) =>
@@ -2641,7 +2656,7 @@ export function AppsScreen() {
               label={t("Remember something about me")}
               value={memory}
               onChangeText={setMemory}
-              placeholder="I prefer morning meetings"
+              placeholder={t("I prefer morning meetings")}
             />
             <Button
               busy={busy}
@@ -2655,20 +2670,21 @@ export function AppsScreen() {
           </Card>
           {desktopBridge?.setNativeNotifications && nativeNotifications !== undefined && (
             <Card style={{ gap: 12 }}>
-              <SectionHeading title="Desktop notifications" />
+              <SectionHeading title={t("Desktop notifications")} />
               <Text style={s.muted}>
-                A system notification when a task completes or needs your approval, even when the
-                window is closed. Separate from background updates in chat.
+                {t(
+                  "A system notification when a task completes or needs your approval, even when the window is closed. Separate from background updates in chat.",
+                )}
               </Text>
               <CheckRow
-                label="System notifications"
+                label={t("System notifications")}
                 checked={nativeNotifications}
                 onPress={() => {
                   const next = !nativeNotifications;
                   setNativeNotifications(next);
                   void desktopBridge.setNativeNotifications?.(next).catch(() => {
                     setNativeNotifications(!next);
-                    setError("The notification setting could not be saved.");
+                    setError(t("The notification setting could not be saved."));
                   });
                 }}
               />
