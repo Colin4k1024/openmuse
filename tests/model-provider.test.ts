@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { unknownProvider } from "../apps/server/src/engine/tanstack-agent.ts";
+import { invalidModelString, unknownProvider } from "../apps/server/src/engine/tanstack-agent.ts";
 
 const spec = "deepseek/deepseek-v4.1-flash";
 
@@ -27,4 +27,11 @@ test("the unknown provider hint reads OPENAI_BASE_URL by default", () => {
     if (previous === undefined) delete process.env.OPENAI_BASE_URL;
     else process.env.OPENAI_BASE_URL = previous;
   }
+});
+
+test("a bare model name explains the provider/model form and the gateway pattern", () => {
+  const error = invalidModelString("deepseek-v4-pro");
+  assert.match(error.message, /provider\/model/);
+  assert.match(error.message, /openai\/<model>/);
+  assert.match(error.message, /OPENAI_CHAT_COMPLETIONS/);
 });
