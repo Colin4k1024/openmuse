@@ -2121,6 +2121,23 @@ export function AppsScreen() {
   const [mcpName, setMcpName] = useState("");
   const [mcpUrl, setMcpUrl] = useState("");
   const [mcpHeaders, setMcpHeaders] = useState("");
+  // Desktop-only: native notification toggle (issue #33), default on.
+  const desktopBridge = (
+    globalThis as {
+      openfuseDesktop?: {
+        getNativeNotifications?: () => Promise<boolean>;
+        setNativeNotifications?: (enabled: boolean) => Promise<unknown>;
+      };
+    }
+  ).openfuseDesktop;
+  const [nativeNotifications, setNativeNotifications] = useState<boolean | undefined>(undefined);
+  useEffect(() => {
+    if (!settingsOpen || !desktopBridge?.getNativeNotifications) return;
+    void desktopBridge
+      .getNativeNotifications()
+      .then(setNativeNotifications)
+      .catch(() => setNativeNotifications(undefined));
+  }, [settingsOpen]);
   useEffect(() => {
     if (data?.identity) {
       setName(data.identity.name);
@@ -2636,6 +2653,27 @@ export function AppsScreen() {
               {t("Remember")}
             </Button>
           </Card>
+          {desktopBridge?.setNativeNotifications && nativeNotifications !== undefined && (
+            <Card style={{ gap: 12 }}>
+              <SectionHeading title="Desktop notifications" />
+              <Text style={s.muted}>
+                A system notification when a task completes or needs your approval, even when the
+                window is closed. Separate from background updates in chat.
+              </Text>
+              <CheckRow
+                label="System notifications"
+                checked={nativeNotifications}
+                onPress={() => {
+                  const next = !nativeNotifications;
+                  setNativeNotifications(next);
+                  void desktopBridge.setNativeNotifications?.(next).catch(() => {
+                    setNativeNotifications(!next);
+                    setError("The notification setting could not be saved.");
+                  });
+                }}
+              />
+            </Card>
+          )}
           <Card style={{ gap: 12 }}>
             <SectionHeading title={t("Your data")} />
             <Text style={s.muted}>
