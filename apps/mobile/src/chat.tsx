@@ -36,6 +36,7 @@ import {
   threadLocked,
 } from "./conversation-run";
 import { DesktopToolCard } from "./desktop-tool-card";
+import { useI18n } from "./i18n";
 import { confirmedJevSelection, displayJevUserMessage, latestJevPanelId } from "./jev-actions";
 import { JevInteractionContext, JevToolCard } from "./jev-tool-card";
 import { MailToolCard } from "./mail-tool-card";
@@ -157,6 +158,7 @@ function ServerToolCard({
 }) {
   const { data } = useAgentWorkspace();
   const { navigate } = useWorkspace();
+  const { t } = useI18n();
   let value = result;
   if (typeof value === "string") {
     try {
@@ -178,12 +180,12 @@ function ServerToolCard({
   if (task) return <TaskThreadCard task={task} />;
   return (
     <Card style={{ padding: 16, gap: 10 }}>
-      <Text style={s.heading}>{loading ? `Saving ${name.toLowerCase()}…` : name}</Text>
+      <Text style={s.heading}>{loading ? t("Saving {name}…", { name: t(name) }) : t(name)}</Text>
       {parsed.success && parsed.data.error ? (
         <ErrorNotice error={parsed.data.error} />
       ) : (
         <Text style={s.muted}>
-          {loading ? "Waiting for the server." : "Open the workspace to see the saved result."}
+          {t(loading ? "Waiting for the server." : "Open the workspace to see the saved result.")}
         </Text>
       )}
       <Button
@@ -198,7 +200,8 @@ function ServerToolCard({
           )
         }
       >
-        View {name.toLowerCase()}
+        {t("View")}
+        {t(name)}
       </Button>
     </Card>
   );
@@ -212,6 +215,7 @@ export function ChatScreen({
   thread?: Selection;
   active?: boolean;
 }) {
+  const { t } = useI18n();
   const { api, workspace: w, refresh, navigate } = useWorkspace();
   const { data: agentWorkspace, refresh: refreshAgent } = useAgentWorkspace();
   const { enabled: richThreads, mainId, claimPrompt } = useFuseThread();
@@ -538,8 +542,9 @@ export function ChatScreen({
               A little help. A lot more room for life.
             </Text>
             <Text style={[s.muted, { maxWidth: 320, textAlign: "center", lineHeight: 23 }]}>
-              Tell me what’s on your mind. I can make a plan, work with your apps, and use my
-              computer to help.
+              {t(
+                "Tell me what’s on your mind. I can make a plan, work with your apps, and use my computer to help.",
+              )}
             </Text>
             <View style={{ width: "100%", maxWidth: 360, marginTop: 14, gap: 8 }}>
               {[
@@ -554,7 +559,7 @@ export function ChatScreen({
                 { text: "Keep an eye on a website", action: () => navigate("goals") },
               ].map((item) => (
                 <Button key={item.text} onPress={item.action}>
-                  {item.text}
+                  {t(item.text)}
                 </Button>
               ))}
             </View>
@@ -672,7 +677,7 @@ export function ChatScreen({
                 style={{ alignSelf: "flex-start", marginTop: 6 }}
                 onPress={() => setShowResults(!showResults)}
               >
-                {showResults ? "Hide recent results" : "Recent results"}
+                {t(showResults ? "Hide recent results" : "Recent results")}
               </Button>
             )}
             {showResults && (
@@ -827,7 +832,7 @@ export function ChatScreen({
         )}
         {picking && (
           <Card style={{ marginBottom: 12, padding: 15 }}>
-            <Text style={s.heading}>Add a document</Text>
+            <Text style={s.heading}>{t("Add a document")}</Text>
             <ScrollView style={{ maxHeight: 230 }} keyboardShouldPersistTaps="handled">
               {w.files.length ? (
                 w.files.map((f) => (
@@ -845,7 +850,9 @@ export function ChatScreen({
                   />
                 ))
               ) : (
-                <Text style={s.muted}>Import a PDF in Files to use it in a conversation.</Text>
+                <Text style={s.muted}>
+                  {t("Import a PDF in Files to use it in a conversation.")}
+                </Text>
               )}
             </ScrollView>
             <Button
@@ -853,7 +860,7 @@ export function ChatScreen({
               onPress={() => setPicking(false)}
               style={{ alignSelf: "flex-end", marginTop: 8 }}
             >
-              Done
+              {t("Done")}
             </Button>
           </Card>
         )}
@@ -925,7 +932,7 @@ export function ChatScreen({
               </Text>
             </Pressable>
             <TextInput
-              accessibilityLabel="Message OpenFuse"
+              accessibilityLabel={t("Message OpenFuse")}
               value={draft}
               onChangeText={setDraft}
               onContentSizeChange={(event) =>
@@ -933,12 +940,12 @@ export function ChatScreen({
               }
               placeholder={
                 !isReady
-                  ? "Connecting…"
+                  ? t("Connecting…")
                   : !loaded
                     ? historyError
-                      ? "Conversation unavailable"
-                      : "Loading conversation…"
-                    : "Message…"
+                      ? t("Conversation unavailable")
+                      : t("Loading conversation…")
+                    : t("Message…")
               }
               placeholderTextColor="#949B9F"
               selectionColor={colors.blueDark}
