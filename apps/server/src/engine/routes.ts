@@ -268,6 +268,29 @@ export function agentRoutes(service: AgentService): Hono<{ Variables: { owner: s
       throw new AppError("Memory not found", 404);
     return c.json({ ok: true });
   });
+  // Review an automatically suggested memory candidate (issue #35):
+  // accept activates it for prompt injection, dismiss deletes it.
+  app.post("/memories/:id/review", async (c) => {
+    const { action } = z
+      .object({ action: z.enum(["accept", "dismiss"]) })
+      .parse(await c.req.json());
+    const owner = c.get("owner");
+    const id = c.req.param("id");
+    if (action === "dismiss") {
+      if (!(await service.db.take(owner, "memories", id)))
+        throw new AppError("Memory not found", 404);
+      return c.json({ ok: true });
+    }
+    const memory = await service.db.compareAndSwap<AgentMemory>(
+      owner,
+      "memories",
+      id,
+      { status: "pending" },
+      { status: "active" },
+    );
+    if (!memory) throw new AppError("Memory candidate not found or already reviewed", 404);
+    return c.json(memory);
+  });
   app.post("/identity", async (c) => {
     const body = z
       .object({

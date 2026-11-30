@@ -2502,6 +2502,41 @@ function MemoryRow({ memory }: { memory: AgentMemory }) {
       setBusy(false);
     }
   }
+  // Review an automatically suggested candidate (issue #35).
+  async function review(action: "accept" | "dismiss") {
+    setBusy(true);
+    setError("");
+    try {
+      await mutate(`/memories/${memory.id}/review`, { action });
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+  if (memory.status === "pending")
+    return (
+      <View
+        style={{ gap: 8, paddingBottom: 16, borderBottomWidth: 1, borderBottomColor: colors.line }}
+      >
+        <View style={[s.row, { gap: 8 }]}>
+          <Chip tint={colors.orange}>Suggested</Chip>
+        </View>
+        <Text style={s.text}>{memory.text}</Text>
+        <Text style={s.small}>
+          {memory.source} · {stamp(memory.createdAt)} · not used until you accept it
+        </Text>
+        <ErrorNotice error={error} />
+        <View style={[s.row, { gap: 8 }]}>
+          <Button small primary busy={busy} onPress={() => void review("accept")}>
+            Accept
+          </Button>
+          <Button small busy={busy} onPress={() => void review("dismiss")}>
+            Dismiss
+          </Button>
+        </View>
+      </View>
+    );
   return (
     <View
       style={{ gap: 8, paddingBottom: 16, borderBottomWidth: 1, borderBottomColor: colors.line }}
