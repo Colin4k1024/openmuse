@@ -2523,6 +2523,7 @@ export function AppsScreen() {
 }
 function MemoryRow({ memory }: { memory: AgentMemory }) {
   const { mutate } = useAgentWorkspace();
+  const { t } = useI18n();
   const [editing, setEditing] = useState(false);
   const [text, setText] = useState(memory.text);
   const [error, setError] = useState("");
@@ -2557,19 +2558,19 @@ function MemoryRow({ memory }: { memory: AgentMemory }) {
         style={{ gap: 8, paddingBottom: 16, borderBottomWidth: 1, borderBottomColor: colors.line }}
       >
         <View style={[s.row, { gap: 8 }]}>
-          <Chip tint={colors.orange}>Suggested</Chip>
+          <Chip tint={colors.orange}>{t("Suggested")}</Chip>
         </View>
         <Text style={s.text}>{memory.text}</Text>
         <Text style={s.small}>
-          {memory.source} · {stamp(memory.createdAt)} · not used until you accept it
+          {memory.source} · {stamp(memory.createdAt)} · {t("not used until you accept it")}
         </Text>
         <ErrorNotice error={error} />
         <View style={[s.row, { gap: 8 }]}>
           <Button small primary busy={busy} onPress={() => void review("accept")}>
-            Accept
+            {t("Accept")}
           </Button>
           <Button small busy={busy} onPress={() => void review("dismiss")}>
-            Dismiss
+            {t("Dismiss")}
           </Button>
         </View>
       </View>
