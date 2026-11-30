@@ -87,3 +87,63 @@ test("an aborted signal stops the call before touching the adapter", async () =>
   await assert.rejects(toolNamed(tools, "github_search_code")({ repo: "a/b", query: "x" }));
   assert.equal(calls.length, 0);
 });
+
+test("workspace snapshot surfaces GitHub as a connector with real status", async () => {
+  const { mkdtemp, rm } = await import("node:fs/promises");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { createApp } = await import("../apps/server/src/app.ts");
+  const { createStore } = await import("../apps/server/src/db.ts");
+  const directory = await mkdtemp(join(tmpdir(), "openfuse-gh-conn-"));
+  const db = await createStore({ dataDir: join(directory, "db") });
+  // A GitHubAuth whose probe reports a connected account.
+  const { github } = fakeGitHub("ok");
+  const githubWithProbe = Object.assign(Object.create(Object.getPrototypeOf(github)), github, {
+    probe: async () => ({
+      state: "connected",
+      connection: {
+        id: "gh-cli",
+        account: "octocat",
+        scopes: [],
+        mode: "gh-cli",
+        host: "github.com",
+      },
+    }),
+  });
+  const server = await createApp(
+    db,
+    {
+      mode: "sample",
+      port: 8787,
+      host: "127.0.0.1",
+      publicUrl: "http://localhost:8787",
+      dataDir: directory,
+      agentBackend: "sample",
+      googleRedirectUri: "http://localhost:8787/api/google/callback",
+      allowedOrigins: [],
+      githubEnabled: true,
+      githubAllowedRepos: ["octocat/hello"],
+    },
+    { github: githubWithProbe },
+  );
+  try {
+    const session = await server.app.request("/api/session", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: "{}",
+    });
+    const token = (await session.json()).token;
+    const workspace = await (
+      await server.app.request("/api/workspace", {
+        headers: { Authorization: `Bearer ${token}` },
+      })
+    ).json();
+    const githubConn = workspace.connections.find((c: { id: string }) => c.id === "github");
+    assert.equal(githubConn.status, "connected");
+    assert.equal(githubConn.account, "octocat");
+    assert.ok(githubConn.capabilities.includes("Repositories (read)"));
+  } finally {
+    await db.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+});

@@ -335,6 +335,22 @@ const zh: Record<string, string> = {
   "No matching connectors.": "没有匹配的连接器。",
   Environment: "环境",
   Assistant: "助手",
+  "Google connections": "Google 连接",
+  "GitHub connection": "GitHub 连接",
+  "A computer for your agent": "助手的电脑",
+  "Reading repositories, issues and PRs through the GitHub CLI on this machine. Writes always wait for your approval in Activity.":
+    "通过本机的 GitHub CLI 读取仓库、issue 和 PR。写操作一律先在「动态」中等待你的批准。",
+  "GitHub connects through the GitHub CLI (gh) on this machine: install gh, run gh auth login, then enable GITHUB_ENABLED in the server environment.":
+    "GitHub 通过本机的 GitHub CLI（gh）连接：安装 gh，运行 gh auth login，并在服务器环境中启用 GITHUB_ENABLED。",
+  "Repositories (read)": "仓库（只读）",
+  "Issues & PRs": "Issue 与 PR",
+  "Code search": "代码搜索",
+  "Reviewed writes": "经审批的写操作",
+  Status: "状态",
+  Connected: "已连接",
+  Unavailable: "不可用",
+  "Not configured": "未配置",
+  "Refresh connections": "刷新连接状态",
   // details (sheets / compose / event form / review)
   "Your workspace": "你的工作区",
   "A little room for everything.": "一切的小空间。",
