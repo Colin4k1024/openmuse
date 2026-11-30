@@ -191,12 +191,26 @@ export const proposalSchema = z.discriminatedUnion("kind", [
       body: z.string().min(1).max(60_000),
     }),
   }),
+  // User-configured MCP servers (issue #37): any non-read-only tool call is
+  // reviewed through this proposal; the approval path executes it.
+  z.object({
+    kind: z.literal("mcp.call"),
+    data: z.object({
+      server: z.string().min(1).max(100),
+      tool: z.string().min(1).max(200),
+      arguments: z.record(z.string(), z.unknown()),
+    }),
+  }),
 ]);
 export type EmailDraft = z.infer<typeof emailDraftSchema>;
 export type EventDraft = z.infer<typeof eventDraftSchema>;
 export type ProposalInput = z.infer<typeof proposalSchema>;
 export type GitHubProposalInput = Extract<ProposalInput, { kind: `github.${string}` }>;
-export type WorkspaceProposalInput = Exclude<ProposalInput, GitHubProposalInput>;
+export type McpProposalInput = Extract<ProposalInput, { kind: "mcp.call" }>;
+export type WorkspaceProposalInput = Exclude<
+  ProposalInput,
+  GitHubProposalInput | McpProposalInput
+>;
 export const isGitHubProposal = (input: ProposalInput): input is GitHubProposalInput =>
   input.kind.startsWith("github.");
 export interface ActionProposal {

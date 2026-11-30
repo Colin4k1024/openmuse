@@ -28,6 +28,7 @@ import type { BrowserService } from "../browser.ts";
 import { ComputerService } from "../computer.ts";
 import type { Config } from "../config.ts";
 import type { Store } from "../db.ts";
+import type { McpManager } from "../mcp.ts";
 import { AppError } from "../errors.ts";
 import type { Files } from "../files.ts";
 import type { GitHubAuth } from "../github-auth.ts";
@@ -72,6 +73,7 @@ export class AgentService {
     readonly browser: BrowserService,
     readonly computer: ComputerService = new ComputerService(db, config),
     readonly github?: GitHubAuth,
+    readonly mcp?: McpManager,
   ) {
     this.search = new SearchService(db);
     this.worker = new TaskWorker(db, (owner, task, context) => this.execute(owner, task, context), {

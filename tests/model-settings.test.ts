@@ -164,6 +164,58 @@ test("a masked round trip keeps the stored key; omission and reset are explicit"
   assert.equal(readBack.hasApiKey, false);
 });
 
+test("MCP server settings persist with masked header credentials (issue #37)", async () => {
+  const put = (body: unknown) =>
+    server.app.request("/api/agent/model-settings", {
+      method: "PUT",
+      headers: headers(),
+      body: JSON.stringify(body),
+    });
+  const readSettingsFile = () =>
+    JSON.parse(readFileSync(join(directory, "agent-settings.json"), "utf8")) as AgentModelSettings;
+
+  // Invalid entries are rejected before anything persists.
+  for (const bad of [
+    { name: "Not A Slug", url: "http://127.0.0.1:9/mcp" },
+    { name: "fixture", url: "not-a-url" },
+    { name: "fixture", url: "http://user:pass@127.0.0.1:9/mcp" },
+  ]) {
+    const response = await put({ mcpServers: [bad] });
+    assert.equal(response.status, 422, JSON.stringify(bad));
+  }
+
+  const saved = await put({
+    mcpServers: [
+      { name: "fixture", url: "http://127.0.0.1:9/mcp", headers: { authorization: fixtureKey } },
+    ],
+  });
+  assert.equal(saved.status, 200, await saved.clone().text());
+  const body = (await saved.json()) as {
+    mcpServers: { name: string; url: string; headers: Record<string, string> }[];
+  };
+  // The read model never contains the real header value.
+  assert.notEqual(body.mcpServers[0].headers.authorization, fixtureKey);
+  assert.match(body.mcpServers[0].headers.authorization, /^sk-f…sent$/);
+  // The stored file keeps the real value.
+  assert.equal(readSettingsFile().mcpServers?.[0].headers?.authorization, fixtureKey);
+
+  // Echoing the mask back keeps the stored credential.
+  await put({ mcpServers: body.mcpServers });
+  assert.equal(
+    readSettingsFile().mcpServers?.[0].headers?.authorization,
+    fixtureKey,
+    "a mask echo must not overwrite the stored header",
+  );
+
+  // Saving unrelated model settings keeps the stored MCP list.
+  await put({ model: "openai/gpt-4o-mini" });
+  assert.equal(readSettingsFile().mcpServers?.length, 1);
+
+  // An explicit empty array clears the list.
+  await put({ mcpServers: [] });
+  assert.equal(readSettingsFile().mcpServers?.length, 0);
+});
+
 test("URL validation rejects malformed and credentialed endpoints", async () => {
   for (const bad of ["http://", "https://exa mple", "http://user:pass@host", "http://h/?q=1"]) {
     const response = await server.app.request("/api/agent/model-settings", {
