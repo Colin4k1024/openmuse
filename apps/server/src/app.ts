@@ -43,9 +43,9 @@ export async function createApp(
   await resolveComputerDeployment(config);
   const auth = await createAuth(db, config),
     files = new Files(db, config, auth),
-    google = new GoogleAuth(db, config),
-    workspace = new WorkspaceService(db, config, files, google);
+    google = new GoogleAuth(db, config);
   const github = options.github ?? new GitHubAuth(db, config);
+  const workspace = new WorkspaceService(db, config, files, google, github);
   const githubExecutor = new GitHubExecutor(github);
   const mcp = new McpManager(config.mcpServers ?? []);
   const isGitHubKind = (kind?: string) => kind?.startsWith("github.") === true;

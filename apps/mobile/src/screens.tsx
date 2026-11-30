@@ -10,6 +10,7 @@ import {
   ChevronRight,
   Clock3,
   FileText,
+  Github,
   Globe2,
   Inbox,
   Link2,
@@ -36,6 +37,7 @@ import type {
   Artifact,
   BrowserSession,
   CalendarEvent,
+  Connection,
   EmailDraft,
 } from "../../../packages/domain/src";
 import { API_URL } from "./api";
@@ -1245,6 +1247,14 @@ export function ConnectionsScreen({ query = "" }: { query?: string }) {
       group: "browser",
     },
     {
+      id: "github",
+      name: "GitHub",
+      icon: Github,
+      color: "#24292F",
+      connected: w.connections.some((c) => c.id === "github" && c.status === "connected"),
+      group: "github",
+    },
+    {
       id: "openbot",
       name: "OpenBot",
       icon: Sparkles,
@@ -1323,8 +1333,20 @@ export function ConnectionsScreen({ query = "" }: { query?: string }) {
       {!rows.length && <Text style={s.muted}>No matching connectors.</Text>}
       {selected && (
         <Sheet
-          title={selected === "google" ? "Google connections" : "OpenBot"}
-          subtitle={selected === "google" ? google?.account : "A computer for your agent"}
+          title={
+            selected === "google"
+              ? t("Google connections")
+              : selected === "github"
+                ? t("GitHub connection")
+                : "OpenBot"
+          }
+          subtitle={
+            selected === "google"
+              ? google?.account
+              : selected === "github"
+                ? w.connections.find((c) => c.id === "github")?.account
+                : t("A computer for your agent")
+          }
           onClose={() => setSelected(undefined)}
         >
           {selected === "google" ? (
@@ -1382,6 +1404,11 @@ export function ConnectionsScreen({ query = "" }: { query?: string }) {
                 Refresh connections
               </Button>
             </View>
+          ) : selected === "github" ? (
+            <GitHubSheet
+              connection={w.connections.find((c) => c.id === "github")}
+              onRefresh={() => void refresh().catch((e) => setError(String(e)))}
+            />
           ) : (
             <View style={{ gap: 14 }}>
               <Text style={s.text}>
@@ -1396,6 +1423,50 @@ export function ConnectionsScreen({ query = "" }: { query?: string }) {
           )}
         </Sheet>
       )}
+    </View>
+  );
+}
+function GitHubSheet({
+  connection,
+  onRefresh,
+}: {
+  connection?: Connection;
+  onRefresh: () => void;
+}) {
+  const { t } = useI18n();
+  const connected = connection?.status === "connected";
+  return (
+    <View style={{ gap: 16 }}>
+      <Text style={s.muted}>
+        {connected
+          ? t(
+              "Reading repositories, issues and PRs through the GitHub CLI on this machine. Writes always wait for your approval in Activity.",
+            )
+          : t(
+              "GitHub connects through the GitHub CLI (gh) on this machine: install gh, run gh auth login, then enable GITHUB_ENABLED in the server environment.",
+            )}
+      </Text>
+      {!!connection?.capabilities.length && (
+        <View style={[s.row, { gap: 7, flexWrap: "wrap" }]}>
+          {connection.capabilities.map((cap: string) => (
+            <Chip key={cap}>{t(cap)}</Chip>
+          ))}
+        </View>
+      )}
+      <SettingsLine
+        label={t("Status")}
+        value={
+          connected
+            ? t("Connected")
+            : connection?.status === "unavailable"
+              ? t("Unavailable")
+              : t("Not configured")
+        }
+      />
+      {connection?.account && <SettingsLine label={t("Account")} value={connection.account} />}
+      <Button small icon={ArrowDownToLine} onPress={onRefresh}>
+        {t("Refresh connections")}
+      </Button>
     </View>
   );
 }

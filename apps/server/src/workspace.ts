@@ -6,6 +6,7 @@ import type {
   Artifact,
   BrowserSession,
   CalendarEvent,
+  Connection,
   Mail,
   Workspace,
   WorkspaceProposalInput,
@@ -18,6 +19,7 @@ import { type Config, resolveThreadsBackend } from "./config.ts";
 import type { Store } from "./db.ts";
 import { AppError } from "./errors.ts";
 import type { Files } from "./files.ts";
+import type { GitHubAuth } from "./github-auth.ts";
 import type { GoogleAuth } from "./google-auth.ts";
 
 export class WorkspaceService {
@@ -27,7 +29,34 @@ export class WorkspaceService {
     private readonly config: Config,
     private readonly files: Files,
     private readonly googleAuth: GoogleAuth,
+    private readonly githubAuth?: GitHubAuth,
   ) {}
+  // gh probes spawn the CLI and hit the network; snapshots poll often, so
+  // cache the connector status briefly per owner.
+  private githubProbeCache?: { at: number; value: Connection } | undefined;
+  private async githubConnection(owner: string): Promise<Connection> {
+    if (!this.githubAuth)
+      return { id: "github", name: "GitHub", status: "unconfigured", capabilities: [] };
+    const cached = this.githubProbeCache;
+    if (cached && Date.now() - cached.at < 60000) return cached.value;
+    const probe = await this.githubAuth.probe(owner);
+    const capabilities = ["Repositories (read)", "Issues & PRs", "Code search"];
+    if (this.config.githubWriteEnabled) capabilities.push("Reviewed writes");
+    const value: Connection = {
+      id: "github",
+      name: "GitHub",
+      status:
+        probe.state === "connected"
+          ? "connected"
+          : probe.state === "disabled"
+            ? "unconfigured"
+            : "unavailable",
+      account: probe.state === "connected" ? probe.connection.account : undefined,
+      capabilities,
+    };
+    this.githubProbeCache = { at: Date.now(), value };
+    return value;
+  }
   google(owner: string, connectionId?: string) {
     return new GoogleClient({
       getAccessToken: () => this.googleAuth.accessToken(owner, connectionId),
@@ -359,6 +388,7 @@ export class WorkspaceService {
           status: "unconfigured",
           capabilities: ["Integration adapter available"],
         },
+        await this.githubConnection(owner),
       ],
       runtime: {
         provider: this.config.agentBackend === "sample" ? "sample" : "model",
