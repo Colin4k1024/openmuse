@@ -137,6 +137,11 @@ export interface AgentMemory {
   text: string;
   source: string;
   createdAt: string;
+  /**
+   * "pending" marks an automatically suggested candidate (issue #35): it is
+   * shown for review but never injected into prompts until accepted.
+   */
+  status?: "active" | "pending";
 }
 export interface AgentArtifact {
   id: string;

@@ -1012,6 +1012,36 @@ export class AgentService {
   mailEvidence(mail: Mail): Evidence {
     return { id: mail.id, kind: "mail", title: mail.subject, excerpt: mail.body.slice(0, 400) };
   }
+  /**
+   * Automatically extracted memory candidates (issue #35): stored as pending,
+   * deduplicated by text, and capped so a runaway model cannot flood review.
+   * They never enter a prompt until the owner accepts them.
+   */
+  async suggestMemories(owner: string, texts: string[], source: string) {
+    const pending = (await this.db.list<AgentMemory>(owner, "memories")).filter(
+      (memory) => memory.status === "pending",
+    );
+    const saved: AgentMemory[] = [];
+    for (const text of texts
+      .map((t) => t.trim())
+      .filter(Boolean)
+      .slice(0, 5)) {
+      if (pending.length >= 20) break;
+      const memory: AgentMemory = {
+        id: hash(`memory-candidate:${text.toLowerCase()}`),
+        text,
+        source,
+        createdAt: date(),
+        status: "pending",
+      };
+      const inserted = await this.db.insertIfAbsent(owner, "memories", memory);
+      if (inserted) {
+        pending.push(inserted);
+        saved.push(inserted);
+      }
+    }
+    return saved;
+  }
   async artifact(
     owner: string,
     task: AgentTask,
