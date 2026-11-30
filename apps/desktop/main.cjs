@@ -4,10 +4,11 @@
 // main process (via the preload bridge) to restart the API server so the
 // new model configuration applies without a manual relaunch.
 const { spawn } = require("node:child_process");
-const { createReadStream, existsSync, statSync } = require("node:fs");
+const { createReadStream, existsSync, readFileSync, statSync, writeFileSync } = require("node:fs");
 const { createServer } = require("node:http");
 const { extname, join, normalize, sep } = require("node:path");
-const { app, BrowserWindow, Menu, ipcMain, powerSaveBlocker } = require("electron");
+const { app, BrowserWindow, Menu, Notification, ipcMain, powerSaveBlocker } = require("electron");
+const { markAllSeen, pickNewNotifications } = require("./notify-core.cjs");
 
 // The API child does real work (database init, HTTP serving) from the moment
 // it spawns, but macOS can App-Nap a background child's threads — the server
@@ -297,6 +298,97 @@ ipcMain.handle("restart-server", async () => {
   const error = await restartApiAndReload();
   return error ? { ok: false, error } : { ok: true };
 });
+
+// ---- Native notifications (issue #33) ----
+// The shell polls the local API for new task notifications and raises macOS
+// notifications; clicking one focuses the window and opens the task. The
+// setting persists next to the server data and defaults to ON; it is
+// deliberately separate from the in-app "show background updates" toggle.
+const desktopSettingsFile = () => join(app.getPath("userData"), "desktop-settings.json");
+function nativeNotificationsEnabled() {
+  try {
+    const parsed = JSON.parse(readFileSync(desktopSettingsFile(), "utf8"));
+    return parsed.nativeNotifications !== false;
+  } catch {
+    return true;
+  }
+}
+ipcMain.handle("get-native-notifications", () => nativeNotificationsEnabled());
+ipcMain.handle("set-native-notifications", (_event, enabled) => {
+  writeFileSync(
+    desktopSettingsFile(),
+    `${JSON.stringify({ nativeNotifications: Boolean(enabled) })}\n`,
+  );
+  return { ok: true };
+});
+
+let apiToken;
+async function apiFetch(path) {
+  if (!apiToken) {
+    const session = await fetch(`http://127.0.0.1:${API_PORT}/api/session`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: "{}",
+    });
+    if (!session.ok) throw new Error(`session failed: ${session.status}`);
+    apiToken = (await session.json()).token;
+  }
+  const response = await fetch(`http://127.0.0.1:${API_PORT}${path}`, {
+    headers: { Authorization: `Bearer ${apiToken}` },
+  });
+  // A restarted server mints new tokens; refresh once and retry.
+  if (response.status === 401) {
+    apiToken = undefined;
+    return apiFetch(path);
+  }
+  if (!response.ok) throw new Error(`API ${path} failed: ${response.status}`);
+  return response.json();
+}
+
+const notifiedIds = new Set();
+let firstPoll = true;
+async function pollNotifications() {
+  if (!nativeNotificationsEnabled() || !Notification.isSupported()) return;
+  // A server that is down or restarting must not raise error notifications;
+  // the next poll retries quietly.
+  let notifications;
+  try {
+    notifications = await apiFetch("/api/agent/notifications");
+  } catch {
+    return;
+  }
+  if (!Array.isArray(notifications)) return;
+  if (firstPoll) {
+    // Bootstrapping: existing backlog is not news.
+    markAllSeen(notifications, notifiedIds);
+    firstPoll = false;
+    return;
+  }
+  for (const notification of pickNewNotifications(notifications, notifiedIds)) {
+    notifiedIds.add(notification.id);
+    const native = new Notification({
+      title: notification.title,
+      body: notification.body,
+      silent: false,
+    });
+    native.on("click", () => {
+      if (mainWindow) {
+        if (mainWindow.isMinimized()) mainWindow.restore();
+        mainWindow.show();
+        mainWindow.focus();
+        mainWindow.webContents.send("open-task", notification.taskId);
+      }
+    });
+    native.show();
+  }
+}
+function startNotificationPolling() {
+  const timer = setInterval(() => {
+    void pollNotifications().catch(() => {});
+  }, 30000);
+  timer.unref?.();
+  void pollNotifications().catch(() => {});
+}
 
 async function shutdownThenQuit() {
   await restartChain.catch(() => {});
