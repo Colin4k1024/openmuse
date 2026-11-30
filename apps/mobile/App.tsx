@@ -238,7 +238,6 @@ function WorkspaceApp({ token }: { token: string }) {
     ).openfuseDesktop;
     return desktop?.onOpenTask?.((taskId) => openRef.current({ type: "task", taskId }));
   }, []);
-  }, []);
   const close = useCallback(() => setDetail(undefined), []);
   const ask = useCallback((text: string) => {
     setPrompt({ id: Date.now(), text });
