@@ -7,14 +7,7 @@ const { spawn } = require("node:child_process");
 const { createReadStream, existsSync, readFileSync, statSync, writeFileSync } = require("node:fs");
 const { createServer } = require("node:http");
 const { extname, join, normalize, sep } = require("node:path");
-const {
-  app,
-  BrowserWindow,
-  Menu,
-  Notification,
-  ipcMain,
-  powerSaveBlocker,
-} = require("electron");
+const { app, BrowserWindow, Menu, Notification, ipcMain, powerSaveBlocker } = require("electron");
 const { markAllSeen, pickNewNotifications } = require("./notify-core.cjs");
 
 // The API child does real work (database init, HTTP serving) from the moment
