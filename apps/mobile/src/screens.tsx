@@ -41,6 +41,7 @@ import type {
 import { API_URL } from "./api";
 import { browserAddress } from "./browser-address";
 import { localDateTime, startOfZonedDay, zonedInstant } from "./date-time";
+import { useI18n } from "./i18n";
 import {
   Button,
   Card,
@@ -1068,6 +1069,7 @@ export function FilesScreen() {
 }
 export function ActivityScreen() {
   const { workspace: w, open } = useWorkspace();
+  const { t } = useI18n();
   const [filter, setFilter] = useState("all");
   const pending = w.actions.filter((a) => a.status === "awaiting_review");
   const actions = w.actions.filter((a) => filter === "all" || a.status === "awaiting_review");
@@ -1075,15 +1077,15 @@ export function ActivityScreen() {
     <View style={{ gap: 20 }}>
       <View style={[s.row, { gap: 10 }]}>
         <Button small primary={filter === "all"} onPress={() => setFilter("all")}>
-          All activity
+          {t("All activity")}
         </Button>
         <Button small primary={filter === "review"} onPress={() => setFilter("review")}>
-          Needs review · {pending.length}
+          {t("Needs review")} · {pending.length}
         </Button>
       </View>
       {actions.length > 0 && (
         <Card>
-          <SectionHeading title="Your actions" />
+          <SectionHeading title={t("Your actions")} />
           {actions.map((a) => (
             <Pressable
               key={a.id}
@@ -1121,7 +1123,7 @@ export function ActivityScreen() {
                       : colors.canvas
                 }
               >
-                {a.status.replace(/_/g, " ")}
+                {t(a.status.replace(/_/g, " "))}
               </Chip>
               <ChevronRight size={16} color={colors.muted} />
             </Pressable>
