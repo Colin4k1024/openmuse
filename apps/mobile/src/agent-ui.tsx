@@ -50,6 +50,7 @@ const languageOptions: Array<{ value: AgentLanguage; label: string }> = [
   { value: "es", label: "Español" },
 ];
 
+import { useI18n } from "./i18n";
 import { ActivityScreen, ConnectionsScreen } from "./screens";
 import {
   Button,
@@ -90,18 +91,21 @@ function activeTask(task: AgentTask) {
 }
 export function AgentStatus() {
   const { data, error, refresh } = useAgentWorkspace();
+  const { t } = useI18n();
   if (data?.worker.running && !error) return null;
   return (
     <View style={{ gap: 8 }}>
-      <ErrorNotice error={error ? `Agent updates unavailable. ${error}` : ""} />
+      <ErrorNotice error={error ? `${t("Agent updates unavailable.")} ${error}` : ""} />
       {!!error && (
         <Button small onPress={() => void refresh().catch(() => {})}>
-          Reconnect agent
+          {t("Reconnect agent")}
         </Button>
       )}
       {!data && !error && <ActivityIndicator color={colors.blueDark} />}
       {data && !data.worker.running && (
-        <Text style={s.small}>Worker is offline. Saved work will continue when it reconnects.</Text>
+        <Text style={s.small}>
+          {t("Worker is offline. Saved work will continue when it reconnects.")}
+        </Text>
       )}
     </View>
   );
@@ -1193,6 +1197,7 @@ function IdeaCard({ idea }: { idea: Idea }) {
 }
 export function GoalsScreen() {
   const { data } = useAgentWorkspace();
+  const { t } = useI18n();
   const [adding, setAdding] = useState<string>();
   const [selectedGoal, setSelectedGoal] = useState<string>();
   const [selectedMonitor, setSelectedMonitor] = useState<string>();
@@ -1219,10 +1224,10 @@ export function GoalsScreen() {
                 backgroundColor: "#24A46B",
               }}
             />
-            <Text style={[s.heading, { color: "#189A58" }]}>Tracking</Text>
+            <Text style={[s.heading, { color: "#189A58" }]}>{t("Tracking")}</Text>
           </View>
           <Button small icon={Plus} onPress={() => setAdding("Tracking")}>
-            Track
+            {t("Track")}
           </Button>
         </View>
         {(showAll ? monitors : monitors.slice(0, 3)).map((item) => (
@@ -1238,8 +1243,8 @@ export function GoalsScreen() {
               <Text style={s.text}>{item.title}</Text>
               <Text numberOfLines={1} style={s.muted}>
                 {item.status === "active"
-                  ? `Checking every ${item.intervalMinutes} minutes`
-                  : statusLabel(item.status)}
+                  ? t("Checking every {minutes} minutes", { minutes: String(item.intervalMinutes) })
+                  : t(statusLabel(item.status))}
               </Text>
             </View>
             <ChevronRight size={18} color="#A3A6A8" />
@@ -1247,7 +1252,7 @@ export function GoalsScreen() {
         ))}
         {!monitors.length && (
           <Text style={[s.muted, { paddingVertical: 10 }]}>
-            Ticket prices, a reservation, a page you’re watching.
+            {t("Ticket prices, a reservation, a page you’re watching.")}
           </Text>
         )}
         {monitors.length > 3 && (
@@ -1270,10 +1275,10 @@ export function GoalsScreen() {
                 backgroundColor: "#C99034",
               }}
             />
-            <Text style={[s.heading, { color: "#A97A26" }]}>Routines</Text>
+            <Text style={[s.heading, { color: "#A97A26" }]}>{t("Routines")}</Text>
           </View>
           <Button small icon={Plus} onPress={() => setAdding("Routine")}>
-            New routine
+            {t("New routine")}
           </Button>
         </View>
         {routines.map((item) => (
@@ -1289,8 +1294,8 @@ export function GoalsScreen() {
               <Text style={s.text}>{item.title}</Text>
               <Text numberOfLines={1} style={s.muted}>
                 {item.status === "active"
-                  ? `${item.schedule.kind === "daily" ? "Daily" : "Weekly"} at ${item.schedule.time}${item.schedule.timeZone && item.schedule.timeZone !== "local" ? ` · ${item.schedule.timeZone}` : ""}`
-                  : "Paused"}
+                  ? `${t(item.schedule.kind === "daily" ? "Daily" : "Weekly")} ${item.schedule.time}${item.schedule.timeZone && item.schedule.timeZone !== "local" ? ` · ${item.schedule.timeZone}` : ""}`
+                  : t("Paused")}
               </Text>
             </View>
             <ChevronRight size={18} color="#A3A6A8" />
@@ -1298,7 +1303,7 @@ export function GoalsScreen() {
         ))}
         {!routines.length && (
           <Text style={[s.muted, { paddingVertical: 10 }]}>
-            Recurring work on a schedule — “every morning, summarize my calendar”.
+            {t("Recurring work on a schedule — “every morning, summarize my calendar”.")}
           </Text>
         )}
       </View>
@@ -1315,7 +1320,7 @@ export function GoalsScreen() {
               backgroundColor: "#3D9BDE",
             }}
           />
-          <Text style={[s.heading, { color: colors.blueDark }]}>Goals</Text>
+          <Text style={[s.heading, { color: colors.blueDark }]}>{t("Goals")}</Text>
         </View>
         {data?.goals.map((item) => (
           <Pressable
@@ -1341,12 +1346,12 @@ export function GoalsScreen() {
         ))}
         {!data?.goals.length && (
           <Text style={[s.muted, { paddingVertical: 10 }]}>
-            Big plans start with one small step.
+            {t("Big plans start with one small step.")}
           </Text>
         )}
       </View>
       <View style={{ height: 1, backgroundColor: colors.line }} />
-      <Text style={s.heading}>Create a goal</Text>
+      <Text style={s.heading}>{t("Create a goal")}</Text>
       {[
         { name: "Health", icon: Heart },
         { name: "Relationships", icon: Users },
@@ -1667,6 +1672,7 @@ function MonitorForm({ onDone }: { onDone: () => void }) {
 }
 function RoutineForm({ onDone }: { onDone: () => void }) {
   const { mutate } = useAgentWorkspace();
+  const { t } = useI18n();
   const [title, setTitle] = useState("");
   const [prompt, setPrompt] = useState("");
   const [kind, setKind] = useState<"daily" | "weekly">("daily");
@@ -1701,23 +1707,23 @@ function RoutineForm({ onDone }: { onDone: () => void }) {
   return (
     <Card>
       <Field
-        label="Routine name"
+        label={t("Routine name")}
         value={title}
         onChangeText={setTitle}
         placeholder="Morning briefing"
       />
       <Field
-        label="What should the assistant do?"
+        label={t("What should the assistant do?")}
         value={prompt}
         onChangeText={setPrompt}
         placeholder="Summarize today's calendar and unread mail"
         multiline
       />
-      <Text style={[s.small, { fontWeight: "600", color: colors.text }]}>Repeats</Text>
+      <Text style={[s.small, { fontWeight: "600", color: colors.text }]}>{t("Repeats")}</Text>
       <View style={[s.row, { gap: 8 }]}>
         {(["daily", "weekly"] as const).map((item) => (
           <Button key={item} small primary={kind === item} onPress={() => setKind(item)}>
-            {statusLabel(item)}
+            {t(statusLabel(item))}
           </Button>
         ))}
       </View>
@@ -1731,7 +1737,7 @@ function RoutineForm({ onDone }: { onDone: () => void }) {
         </View>
       )}
       <Field
-        label="Local time (HH:MM)"
+        label={t("Local time (HH:MM)")}
         value={time}
         onChangeText={setTime}
         placeholder="08:00"
@@ -1739,7 +1745,7 @@ function RoutineForm({ onDone }: { onDone: () => void }) {
         autoCorrect={false}
       />
       <Field
-        label="Timezone (optional, IANA name; default is this server's)"
+        label={t("Timezone (optional, IANA name; default is this server's)")}
         value={timeZone}
         onChangeText={setTimeZone}
         placeholder="Asia/Shanghai"
@@ -1753,13 +1759,14 @@ function RoutineForm({ onDone }: { onDone: () => void }) {
         disabled={!title.trim() || !prompt.trim()}
         onPress={() => void save()}
       >
-        Save routine
+        {t("Save routine")}
       </Button>
     </Card>
   );
 }
 function RoutineCard({ routine, onOpenTask }: { routine: Routine; onOpenTask?: () => void }) {
   const { mutate } = useAgentWorkspace();
+  const { t } = useI18n();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   async function act(action: string) {
@@ -1778,13 +1785,13 @@ function RoutineCard({ routine, onOpenTask }: { routine: Routine; onOpenTask?: (
     <Card style={{ gap: 13 }}>
       <View style={s.between}>
         <Text style={[s.heading, { flex: 1 }]}>{routine.title}</Text>
-        <Chip tint={colors.sky}>{routine.status === "active" ? "Active" : "Paused"}</Chip>
+        <Chip tint={colors.sky}>{t(routine.status === "active" ? "Active" : "Paused")}</Chip>
       </View>
       <Text selectable style={s.text}>
         {routine.prompt}
       </Text>
       <Text style={s.small}>
-        {routine.schedule.kind === "daily" ? "Daily" : "Weekly"} at {routine.schedule.time}
+        {t(routine.schedule.kind === "daily" ? "Daily" : "Weekly")} {routine.schedule.time}
         {routine.schedule.kind === "weekly"
           ? ` · ${["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][routine.schedule.weekday ?? 0]}`
           : ""}
@@ -1793,8 +1800,10 @@ function RoutineCard({ routine, onOpenTask }: { routine: Routine; onOpenTask?: (
           : ""}
       </Text>
       <Text style={s.small}>
-        {routine.status === "active" ? `Next run: ${stamp(routine.nextRunAt)}` : "Paused"}
-        {routine.lastRunAt ? `\nLast run: ${stamp(routine.lastRunAt)}` : ""}
+        {routine.status === "active"
+          ? t("Next run: {time}", { time: stamp(routine.nextRunAt) })
+          : t("Paused")}
+        {routine.lastRunAt ? `\n${t("Last run: {time}", { time: stamp(routine.lastRunAt) })}` : ""}
       </Text>
       <ErrorNotice error={error} />
       <View style={[s.row, { gap: 8, flexWrap: "wrap" }]}>
@@ -1803,10 +1812,10 @@ function RoutineCard({ routine, onOpenTask }: { routine: Routine; onOpenTask?: (
           busy={busy}
           onPress={() => void act(routine.status === "active" ? "pause" : "resume")}
         >
-          {routine.status === "active" ? "Pause" : "Resume"}
+          {t(routine.status === "active" ? "Pause" : "Resume")}
         </Button>
         <Button small danger busy={busy} onPress={() => void act("delete")}>
-          Delete
+          {t("Delete")}
         </Button>
       </View>
       {routine.lastTaskId ? <TaskLink taskId={routine.lastTaskId} onOpen={onOpenTask} /> : null}
@@ -1900,6 +1909,7 @@ function MonitorCard({ monitor, onOpenTask }: { monitor: Monitor; onOpenTask?: (
 export function NotificationsSheet() {
   const { data, mutate } = useAgentWorkspace();
   const { close, open } = useWorkspace();
+  const { t } = useI18n();
   const [error, setError] = useState("");
   async function read(id: string, taskId?: string) {
     try {
@@ -1911,8 +1921,8 @@ export function NotificationsSheet() {
   }
   return (
     <Sheet
-      title="Notifications"
-      subtitle="Results and decisions that need your attention."
+      title={t("Notifications")}
+      subtitle={t("Results and decisions that need your attention.")}
       onClose={close}
     >
       <View style={{ gap: 14 }}>
@@ -1924,20 +1934,20 @@ export function NotificationsSheet() {
           >
             <View style={s.between}>
               <Text style={s.heading}>{item.title}</Text>
-              {!item.read && <Chip>New</Chip>}
+              {!item.read && <Chip>{t("New")}</Chip>}
             </View>
             <Text style={s.muted}>{item.body}</Text>
             <Text style={s.small}>{stamp(item.createdAt)}</Text>
             <Button small onPress={() => void read(item.id, item.taskId)}>
-              {item.taskId ? "View task" : item.read ? "Read" : "Mark read"}
+              {t(item.taskId ? "View task" : item.read ? "Read" : "Mark read")}
             </Button>
           </Card>
         ))}
         {!data?.notifications.length && (
           <Empty
             icon={Bell}
-            title="You're all caught up"
-            detail="Results, meaningful changes and requests for your input will appear here."
+            title={t("You're all caught up")}
+            detail={t("Results, meaningful changes and requests for your input will appear here.")}
           />
         )}
       </View>
@@ -1946,6 +1956,7 @@ export function NotificationsSheet() {
 }
 export function AppsScreen() {
   const { navigate, open, api } = useWorkspace();
+  const { t, locale, setLocale, clearLocale, system } = useI18n();
   const { data, mutate } = useAgentWorkspace();
   const [query, setQuery] = useState("");
   const [settings, setSettings] = useState(false);
@@ -2253,12 +2264,30 @@ export function AppsScreen() {
           setSettingsOpen(next);
         }}
       >
-        {settings ? "Close agent settings" : "Personality & memory"}
+        {t(settings ? "Close agent settings" : "Personality & memory")}
       </Button>
       {settings && (
         <>
           <Card style={{ gap: 10 }}>
-            <SectionHeading title="Your agent" />
+            <SectionHeading title={t("Interface language")} />
+            <Text style={s.muted}>
+              {t("Follows your system by default; replies keep their own language setting.")}
+            </Text>
+            <View style={[s.row, { gap: 8 }]}>
+              {(["system", "zh", "en"] as const).map((item) => (
+                <Button
+                  key={item}
+                  small
+                  primary={item === "system" ? system : !system && locale === item}
+                  onPress={() => (item === "system" ? clearLocale() : setLocale(item))}
+                >
+                  {item === "system" ? t("Auto") : item === "zh" ? "中文" : "English"}
+                </Button>
+              ))}
+            </View>
+          </Card>
+          <Card style={{ gap: 10 }}>
+            <SectionHeading title={t("Your agent")} />
             <View style={[s.row, { gap: 16, justifyContent: "center", marginBottom: 12 }]}>
               {(["sky", "sand", "lilac"] as const).map((item) => (
                 <Pressable
@@ -2277,15 +2306,17 @@ export function AppsScreen() {
                 </Pressable>
               ))}
             </View>
-            <Field label="Name" value={name} onChangeText={setName} />
+            <Field label={t("Name")} value={name} onChangeText={setName} />
             <View style={[s.row, { gap: 8 }]}>
               {(["warm", "concise", "thoughtful"] as const).map((item) => (
                 <Button key={item} small primary={tone === item} onPress={() => setTone(item)}>
-                  {statusLabel(item)}
+                  {t(statusLabel(item))}
                 </Button>
               ))}
             </View>
-            <Text style={[s.small, { fontWeight: "600", color: colors.text }]}>Reply language</Text>
+            <Text style={[s.small, { fontWeight: "600", color: colors.text }]}>
+              {t("Reply language")}
+            </Text>
             <View style={[s.row, { gap: 8, flexWrap: "wrap" }]}>
               {languageOptions.map((item) => (
                 <Button
@@ -2294,18 +2325,19 @@ export function AppsScreen() {
                   primary={language === item.value}
                   onPress={() => setLanguage(item.value)}
                 >
-                  {item.label}
+                  {item.value === "auto" ? t("Auto") : item.label}
                 </Button>
               ))}
             </View>
             <CheckRow
-              label="Show background updates in chat"
+              label={t("Show background updates in chat")}
               checked={showChatUpdates}
               onPress={() => setShowChatUpdates(!showChatUpdates)}
             />
             <Text style={s.small}>
-              Activity and notifications always keep the full record, including requests for
-              approval.
+              {t(
+                "Activity and notifications always keep the full record, including requests for approval.",
+              )}
             </Text>
             <Button
               busy={busy}
@@ -2320,17 +2352,18 @@ export function AppsScreen() {
                 })
               }
             >
-              Save preferences
+              {t("Save preferences")}
             </Button>
           </Card>
           <Card style={{ gap: 12 }}>
-            <SectionHeading title="Assistant model" />
+            <SectionHeading title={t("Assistant model")} />
             <Text style={s.muted}>
-              The bot replies with a model you configure: any OpenAI-compatible endpoint works,
-              including a local one. Leave everything empty to keep the guided sample assistant.
+              {t(
+                "The bot replies with a model you configure: any OpenAI-compatible endpoint works, including a local one. Leave everything empty to keep the guided sample assistant.",
+              )}
             </Text>
             <Field
-              label="Model ID"
+              label={t("Model ID")}
               value={modelId}
               onChangeText={setModelId}
               placeholder="openai/gpt-4o-mini"
@@ -2338,7 +2371,7 @@ export function AppsScreen() {
               autoCorrect={false}
             />
             <Field
-              label="OpenAI-compatible endpoint (optional)"
+              label={t("OpenAI-compatible endpoint (optional)")}
               value={modelEndpoint}
               onChangeText={setModelEndpoint}
               placeholder="http://127.0.0.1:11434/v1"
@@ -2346,7 +2379,7 @@ export function AppsScreen() {
               autoCorrect={false}
             />
             <Field
-              label={hasSavedKey ? "API key (saved — leave blank to keep)" : "API key"}
+              label={hasSavedKey ? t("API key (saved — leave blank to keep)") : t("API key")}
               value={modelKey}
               onChangeText={setModelKey}
               placeholder={hasSavedKey ? "••••••••" : "sk-…"}
@@ -2368,21 +2401,22 @@ export function AppsScreen() {
               }
               onPress={() => void saveModelSettings()}
             >
-              Save model
+              {t("Save model")}
             </Button>
             <Button
               busy={busy}
               disabled={!modelLoaded}
               onPress={() => void saveModelSettings(true)}
             >
-              Reset to sample assistant
+              {t("Reset to sample assistant")}
             </Button>
           </Card>
           <Card style={{ gap: 12 }}>
-            <SectionHeading title="MCP tool sources" />
+            <SectionHeading title={t("MCP tool sources")} />
             <Text style={s.muted}>
-              Connect MCP servers to give the assistant extra tools. Read-only tools run right away;
-              anything that changes something waits for your approval in Activity.
+              {t(
+                "Connect MCP servers to give the assistant extra tools. Read-only tools run right away; anything that changes something waits for your approval in Activity.",
+              )}
             </Text>
             {mcpServers.map((server) => {
               const status = mcpStatus[server.name];
@@ -2397,9 +2431,11 @@ export function AppsScreen() {
                     <Text style={s.small}>
                       {status
                         ? status.status === "ok"
-                          ? `Connected · ${status.toolCount} tools`
-                          : `Unavailable: ${status.error ?? "connection failed"}`
-                        : "Applies on the next assistant restart"}
+                          ? t("Connected · {count} tools", { count: String(status.toolCount) })
+                          : t("Unavailable: {error}", {
+                              error: status.error ?? "connection failed",
+                            })
+                        : t("Applies on the next assistant restart")}
                     </Text>
                   </View>
                   <Button
@@ -2408,13 +2444,13 @@ export function AppsScreen() {
                       void saveMcpServers(mcpServers.filter((entry) => entry.name !== server.name))
                     }
                   >
-                    Remove
+                    {t("Remove")}
                   </Button>
                 </View>
               );
             })}
             <Field
-              label="Server name"
+              label={t("Server name")}
               value={mcpName}
               onChangeText={setMcpName}
               placeholder="todoist"
@@ -2422,7 +2458,7 @@ export function AppsScreen() {
               autoCorrect={false}
             />
             <Field
-              label="Server URL"
+              label={t("Server URL")}
               value={mcpUrl}
               onChangeText={setMcpUrl}
               placeholder="https://mcp.example.com/mcp"
@@ -2430,7 +2466,7 @@ export function AppsScreen() {
               autoCorrect={false}
             />
             <Field
-              label="Headers (optional, one per line: Name: value)"
+              label={t("Headers (optional, one per line: Name: value)")}
               value={mcpHeaders}
               onChangeText={setMcpHeaders}
               placeholder="Authorization: Bearer …"
@@ -2443,17 +2479,17 @@ export function AppsScreen() {
               disabled={!mcpName.trim() || !mcpUrl.trim()}
               onPress={() => void addMcpServer()}
             >
-              Add MCP server
+              {t("Add MCP server")}
             </Button>
           </Card>
           <Card style={{ gap: 12 }}>
-            <SectionHeading title="Memory" />
-            <Text style={s.muted}>Context you can inspect, correct or forget.</Text>
+            <SectionHeading title={t("Memory")} />
+            <Text style={s.muted}>{t("Context you can inspect, correct or forget.")}</Text>
             {data?.memories.map((item) => (
               <MemoryRow key={item.id} memory={item} />
             ))}
             <Field
-              label="Remember something about me"
+              label={t("Remember something about me")}
               value={memory}
               onChangeText={setMemory}
               placeholder="I prefer morning meetings"
@@ -2465,17 +2501,18 @@ export function AppsScreen() {
                 void save("/memories", { text: memory.trim(), source: "User added in Apps" })
               }
             >
-              Remember
+              {t("Remember")}
             </Button>
           </Card>
           <Card style={{ gap: 12 }}>
-            <SectionHeading title="Your data" />
+            <SectionHeading title={t("Your data")} />
             <Text style={s.muted}>
-              Everything this install knows about you — conversations, memories, goals, tasks and
-              settings — as one JSON archive. Credentials and API keys are never included.
+              {t(
+                "Everything this install knows about you — conversations, memories, goals, tasks and settings — as one JSON archive. Credentials and API keys are never included.",
+              )}
             </Text>
             <Button busy={busy} onPress={() => void exportData()}>
-              {Platform.OS === "web" ? "Download my data" : "Export and share my data"}
+              {t(Platform.OS === "web" ? "Download my data" : "Export and share my data")}
             </Button>
           </Card>
         </>

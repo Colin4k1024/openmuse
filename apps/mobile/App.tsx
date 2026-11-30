@@ -37,6 +37,7 @@ import { ChatScreen, WorkspaceTools } from "./src/chat";
 import { ComputerEntry } from "./src/computer";
 import { ComputerDraftProvider } from "./src/computer-drafts";
 import { Details } from "./src/details";
+import { useI18n } from "./src/i18n";
 import { BrowserScreen, CalendarScreen, FilesScreen, MailScreen } from "./src/screens";
 import { ThreadsProvider, ThreadsSheet, useFuseThread } from "./src/threads";
 import { Button, Card, colors, ErrorNotice, Field, IconButton, Mascot, s } from "./src/ui";
@@ -67,6 +68,7 @@ const titles: Partial<Record<Section, { title: string; subtitle: string }>> = {
   files: { title: "Files", subtitle: "Documents, forms and filled copies." },
 };
 export default function App() {
+  const { t } = useI18n();
   const [token, setToken] = useState("");
   const [accessKey, setAccessKey] = useState("");
   const [busy, setBusy] = useState(true);
@@ -111,23 +113,25 @@ export default function App() {
             <Text
               style={{ fontSize: 32, color: colors.text, letterSpacing: -1, fontWeight: "500" }}
             >
-              Welcome to OpenFuse.
+              {t("Welcome to OpenFuse.")}
             </Text>
-            <Text style={[s.muted, { textAlign: "center" }]}>A little room for your day.</Text>
+            <Text style={[s.muted, { textAlign: "center" }]}>
+              {t("A little room for your day.")}
+            </Text>
             {busy ? (
               <ActivityIndicator color={colors.blueDark} />
             ) : (
               <Card style={{ width: "100%" }}>
                 <ErrorNotice error={error} />
                 <Field
-                  label="Workspace access key"
+                  label={t("Workspace access key")}
                   value={accessKey}
                   onChangeText={setAccessKey}
                   secureTextEntry
-                  placeholder="Required for a live workspace"
+                  placeholder={t("Required for a live workspace")}
                 />
                 <Button primary onPress={() => void connect(accessKey || undefined)}>
-                  Open workspace
+                  {t("Open workspace")}
                 </Button>
                 <Text style={[s.small, { marginTop: 15 }]}>
                   Local workspaces open without a key. Make sure your OpenFuse server is running at{" "}
@@ -142,6 +146,7 @@ export default function App() {
   );
 }
 function WorkspaceApp({ token }: { token: string }) {
+  const { t } = useI18n();
   const api = useMemo(() => new FuseApi(token), [token]);
   const [workspace, setWorkspace] = useState<Workspace>();
   const [section, setSection] = useState<Section>("chat");
@@ -179,10 +184,12 @@ function WorkspaceApp({ token }: { token: string }) {
     ).openfuseDesktop;
     return desktop?.onApiUnavailable?.(() =>
       setError(
-        "The assistant server is unavailable. Use Reload Assistant (\u2318R) from the app menu to try again.",
+        t(
+          "The assistant server is unavailable. Use Reload Assistant (⌘R) from the app menu to try again.",
+        ),
       ),
     );
-  }, []);
+  }, [t]);
   const navigate = useCallback(
     (next: Section) =>
       setSection(next === "today" ? "chat" : next === "connections" ? "apps" : next),
@@ -211,13 +218,13 @@ function WorkspaceApp({ token }: { token: string }) {
           <>
             <ErrorNotice error={error} />
             <Button onPress={() => void refresh().catch((e) => setError(String(e)))}>
-              Try again
+              {t("Try again")}
             </Button>
           </>
         ) : (
           <>
             <ActivityIndicator color={colors.blueDark} />
-            <Text style={s.muted}>Opening your workspace…</Text>
+            <Text style={s.muted}>{t("Opening your workspace…")}</Text>
           </>
         )}
       </SafeAreaView>
@@ -256,6 +263,7 @@ function WorkspaceShell({
   prompt?: { id: number; text: string };
 }) {
   const { workspace, section, navigate, open } = useWorkspace();
+  const { t } = useI18n();
   const { data } = useAgentWorkspace();
   const {
     selection,
@@ -319,7 +327,7 @@ function WorkspaceShell({
             <View style={{ position: "absolute", left: 0, top: 16 }}>
               <IconButton
                 icon={Menu}
-                label="Open conversations and menu"
+                label={t("Open conversations and menu")}
                 onPress={() => setThreadsOpen(true)}
               />
             </View>
@@ -357,7 +365,7 @@ function WorkspaceShell({
             <View style={{ position: "absolute", right: 0, top: 16 }}>
               <IconButton
                 icon={Bell}
-                label={`Notifications, ${pending} unread or pending`}
+                label={t("Notifications") + `, ${pending}`}
                 onPress={() => open({ type: "notifications" })}
               />
               {pending > 0 && (
@@ -390,10 +398,12 @@ function WorkspaceShell({
                     style={{ alignSelf: "flex-start", marginBottom: 18 }}
                     onPress={() => navigate("apps")}
                   >
-                    Back to Apps
+                    {t("Back to Apps")}
                   </Button>
                 )}
-                <Text style={[s.title, { fontSize: 25, marginBottom: 22 }]}>{title?.title}</Text>
+                <Text style={[s.title, { fontSize: 25, marginBottom: 22 }]}>
+                  {t(title?.title ?? "")}
+                </Text>
                 <ErrorNotice error={error} />
                 <Screen />
               </ScrollView>
@@ -410,13 +420,13 @@ function WorkspaceShell({
                 <>
                   <ErrorNotice error={threadsError} />
                   {threadsError ? (
-                    <Button onPress={retryThreads}>Retry main chat</Button>
+                    <Button onPress={retryThreads}>{t("Retry main chat")}</Button>
                   ) : threadsLoading ? (
                     <ActivityIndicator color={colors.blueDark} />
                   ) : null}
                   {!threadsLoading && selection.id !== mainId && (
                     <Text style={[s.small, { textAlign: "center", marginBottom: 8 }]}>
-                      Side chat
+                      {t("Side chat")}
                     </Text>
                   )}
                   {visited.map((thread) => (
@@ -468,7 +478,7 @@ function WorkspaceShell({
                   <Pressable
                     key={item.id}
                     accessibilityRole="tab"
-                    accessibilityLabel={item.label}
+                    accessibilityLabel={t(item.label)}
                     accessibilityState={{ selected: active }}
                     onPress={() => navigate(item.id)}
                     style={{
