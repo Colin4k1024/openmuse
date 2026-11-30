@@ -38,6 +38,14 @@ export interface AgentModelSettings {
   model?: string;
   openaiBaseUrl?: string;
   openaiApiKey?: string;
+  mcpServers?: McpServerConfig[];
+}
+
+/** A user-configured MCP tool source (issue #37). Header values are credentials. */
+export interface McpServerConfig {
+  name: string;
+  url: string;
+  headers?: Record<string, string>;
 }
 
 const agentSettingsFile = "agent-settings.json";
@@ -98,6 +106,7 @@ export interface Config {
   accessKey?: string;
   encryptionKey?: string;
   model?: string;
+  mcpServers?: McpServerConfig[];
   jevMode?: "off" | "sample" | "live";
   typesafeApiKey?: string;
   jevModel?: string;
@@ -279,6 +288,20 @@ export function readConfig(): Config {
     accessKey: accessKeyFromEnv(),
     encryptionKey: process.env.TOKEN_ENCRYPTION_KEY,
     model: process.env.MODEL,
+    // MCP tool sources are structured data, so they come from the settings
+    // file directly (not env). Entries without a name or http(s) URL are
+    // dropped loudly at boot rather than failing mid-run.
+    mcpServers: (readAgentModelSettings().mcpServers ?? []).filter((entry) => {
+      const valid =
+        entry &&
+        typeof entry.name === "string" &&
+        entry.name.trim() &&
+        typeof entry.url === "string" &&
+        /^https?:\/\//.test(entry.url);
+      if (!valid)
+        console.warn("[OpenFuse] ignoring an invalid mcpServers entry in agent-settings.json");
+      return valid;
+    }),
     jevMode,
     typesafeApiKey,
     jevModel: process.env.JEV_MODEL?.trim() || defaultJevModel,

@@ -73,7 +73,9 @@ export class ActionService {
                 ? `Open PR in ${input.data.repo}: ${input.data.title}`
                 : input.kind === "github.comment"
                   ? `Comment on ${input.data.repo}#${input.data.number}`
-                  : `${input.kind === "calendar.create" ? "Create" : "Update"} ${input.data.title}`;
+                  : input.kind === "mcp.call"
+                    ? `Call ${input.data.tool} on MCP server ${input.data.server}`
+                    : `${input.kind === "calendar.create" ? "Create" : "Update"} ${input.data.title}`;
     const createdAt = new Date(this.now()).toISOString();
     const proposal: ActionProposal = {
       id,

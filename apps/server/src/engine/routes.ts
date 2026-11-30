@@ -15,19 +15,9 @@ import type { AgentService } from "./service.ts";
 
 const text = z.string().trim().min(1).max(4000);
 
-const modelSettingsSchema = z.object({
-  // Matches Config.agentBackend; dropping "agui" here would silently
-  // erase the backend choice of an agui install on the next save.
-  agentBackend: z.enum(["sample", "model", "agui"]).optional(),
-  model: z
-    .string()
-    .trim()
-    .max(200)
-    .refine((value) => value === "" || /^[A-Za-z0-9/._:-]+$/.test(value), {
-      message: "model contains unsupported characters",
-    })
-    .optional(),
-  openaiBaseUrl: z
+/** A plain http(s) URL without credentials, query or fragment. Empty means "clear". */
+const plainHttpUrl = (label: string) =>
+  z
     .string()
     .trim()
     .max(2048)
@@ -48,24 +38,63 @@ const modelSettingsSchema = z.object({
           return false;
         }
       },
-      { message: "openaiBaseUrl must be a plain http(s) URL without credentials" },
-    )
+      { message: `${label} must be a plain http(s) URL without credentials` },
+    );
+
+// User-configured MCP tool sources (issue #37). Header values are credentials
+// and follow the API-key convention: masked on read, a resubmitted mask keeps
+// the stored value.
+const mcpServerSchema = z.object({
+  name: z
+    .string()
+    .trim()
+    .min(1)
+    .max(40)
+    .regex(/^[a-z0-9][a-z0-9-]*$/, "name must be a lowercase slug (a-z, 0-9, -)"),
+  url: plainHttpUrl("url").refine((value) => value !== "", "url is required"),
+  headers: z.record(z.string().trim().min(1).max(100), z.string().max(4096)).optional(),
+});
+
+const modelSettingsSchema = z.object({
+  // Matches Config.agentBackend; dropping "agui" here would silently
+  // erase the backend choice of an agui install on the next save.
+  agentBackend: z.enum(["sample", "model", "agui"]).optional(),
+  model: z
+    .string()
+    .trim()
+    .max(200)
+    .refine((value) => value === "" || /^[A-Za-z0-9/._:-]+$/.test(value), {
+      message: "model contains unsupported characters",
+    })
     .optional(),
+  openaiBaseUrl: plainHttpUrl("openaiBaseUrl").optional(),
   // An empty or omitted key KEEPS the stored one (the UI never sees the real
   // value, so it cannot echo it back); clearOpenaiApiKey removes it.
   openaiApiKey: z.string().trim().max(4096).optional(),
   clearOpenaiApiKey: z.boolean().optional(),
+  // The full server list replaces the stored one when present; omit to keep.
+  mcpServers: z.array(mcpServerSchema).max(20).optional(),
 });
 
-/** The settings file content on disk, with the API key masked for display. */
+function maskSecret(value: string | undefined): string | undefined {
+  if (!value) return undefined;
+  return value.length <= 8 ? "•".repeat(value.length) : `${value.slice(0, 4)}…${value.slice(-4)}`;
+}
+
+/** The settings file content on disk, with the API key and MCP header credentials masked for display. */
 function maskSettings(settings: AgentModelSettings) {
-  const key = settings.openaiApiKey;
-  const masked = key
-    ? key.length <= 8
-      ? "•".repeat(key.length)
-      : `${key.slice(0, 4)}…${key.slice(-4)}`
-    : undefined;
-  return { ...settings, openaiApiKey: masked };
+  return {
+    ...settings,
+    openaiApiKey: maskSecret(settings.openaiApiKey),
+    mcpServers: settings.mcpServers?.map((server) => ({
+      ...server,
+      headers: server.headers
+        ? Object.fromEntries(
+            Object.entries(server.headers).map(([key, value]) => [key, maskSecret(value) ?? ""]),
+          )
+        : undefined,
+    })),
+  };
 }
 
 /** Atomic 0600 write: a crash can never leave a truncated settings file. */
@@ -289,11 +318,29 @@ export function agentRoutes(service: AgentService): Hono<{ Variables: { owner: s
     else if (submittedKey && submittedKey !== currentMask) apiKey = submittedKey;
     // A PUT that changes nothing must not wipe the saved configuration:
     // with every field omitted the current settings are echoed back.
+    // MCP server headers follow the API-key convention: a resubmitted mask
+    // keeps the stored credential, anything else replaces it.
+    const mcpServers = body.mcpServers?.map((server) => {
+      const stored = previous.mcpServers?.find((entry) => entry.name === server.name);
+      if (!server.headers || !stored?.headers) return server;
+      return {
+        ...server,
+        headers: Object.fromEntries(
+          Object.entries(server.headers).map(([key, value]) => [
+            key,
+            stored.headers?.[key] && value === maskSecret(stored.headers[key])
+              ? stored.headers[key]
+              : value,
+          ]),
+        ),
+      };
+    });
     const emptyRequest =
       body.agentBackend === undefined &&
       body.model === undefined &&
       body.openaiBaseUrl === undefined &&
       body.openaiApiKey === undefined &&
+      body.mcpServers === undefined &&
       !body.clearOpenaiApiKey;
     const clean: AgentModelSettings = emptyRequest
       ? previous
@@ -302,6 +349,13 @@ export function agentRoutes(service: AgentService): Hono<{ Variables: { owner: s
           ...(body.model ? { model: body.model } : {}),
           ...(body.openaiBaseUrl ? { openaiBaseUrl: body.openaiBaseUrl } : {}),
           ...(apiKey ? { openaiApiKey: apiKey } : {}),
+          // MCP servers are a separate concern from the model card: omitted
+          // keeps the stored list, an explicit [] clears it.
+          ...(mcpServers
+            ? { mcpServers }
+            : previous.mcpServers
+              ? { mcpServers: previous.mcpServers }
+              : {}),
         };
     // A model backend without a model id would boot an unconfigured
     // assistant; reject before persisting.
@@ -322,6 +376,11 @@ export function agentRoutes(service: AgentService): Hono<{ Variables: { owner: s
   });
   app.get("/notifications", async (c) =>
     c.json(await service.db.list<AgentNotification>(c.get("owner"), "notifications")),
+  );
+  // Reachability of the configured MCP tool sources, for the settings page:
+  // a failing server is visible here instead of silently missing tools.
+  app.get("/mcp-status", async (c) =>
+    c.json({ servers: service.mcp ? await service.mcp.statuses() : [] }),
   );
   // Personal data export (issue #36): same single-user gate as model
   // settings — the archive contains the owner's entire local footprint, so

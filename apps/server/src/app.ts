@@ -27,6 +27,7 @@ import { Files } from "./files.ts";
 import { GitHubAuth } from "./github-auth.ts";
 import { GitHubExecutor } from "./github-executor.ts";
 import { GoogleAuth } from "./google-auth.ts";
+import { McpManager } from "./mcp.ts";
 import { rateLimit } from "./rate-limit.ts";
 import { buildThreadHooks, ThreadStore } from "./threads.ts";
 import { ownerContext } from "./threads-context.ts";
@@ -46,25 +47,50 @@ export async function createApp(
     workspace = new WorkspaceService(db, config, files, google);
   const github = options.github ?? new GitHubAuth(db, config);
   const githubExecutor = new GitHubExecutor(github);
+  const mcp = new McpManager(config.mcpServers ?? []);
   const isGitHubKind = (kind?: string) => kind?.startsWith("github.") === true;
+  const isMcpKind = (kind?: string) => kind === "mcp.call";
   const actions = new ActionService(db, {
-    execute: (owner, input, connectionId, targetVersion) =>
-      isGitHubProposal(input)
-        ? githubExecutor.execute(owner, input)
-        : workspace.execute(owner, input, connectionId, targetVersion),
-    prepare: (owner, input, connectionId) =>
-      isGitHubProposal(input)
-        ? Promise.resolve({ input })
-        : workspace.prepare(owner, input, connectionId),
+    execute: (owner, input, connectionId, targetVersion) => {
+      if (isGitHubProposal(input)) return githubExecutor.execute(owner, input);
+      if (input.kind === "mcp.call")
+        return mcp.callTool(input.data.server, input.data.tool, input.data.arguments);
+      return workspace.execute(owner, input, connectionId, targetVersion);
+    },
+    prepare: (owner, input, connectionId) => {
+      if (isGitHubProposal(input) || input.kind === "mcp.call") return Promise.resolve({ input });
+      return workspace.prepare(owner, input, connectionId);
+    },
     connected: (owner, kind) =>
-      isGitHubKind(kind) ? github.connected(owner) : workspace.connected(owner),
+      isGitHubKind(kind)
+        ? github.connected(owner)
+        : isMcpKind(kind)
+          ? Promise.resolve(true)
+          : workspace.connected(owner),
     connection: async (owner, kind) =>
-      isGitHubKind(kind) ? github.connection(owner) : workspace.connection(owner),
-    label: (kind) => (isGitHubKind(kind) ? "GitHub" : "Google"),
+      isGitHubKind(kind)
+        ? github.connection(owner)
+        : // MCP servers are install-global (single-user gate on writes), so
+          // there is no per-owner account to bind; a static marker keeps the
+          // proposal's connection checks consistent.
+          isMcpKind(kind)
+          ? { id: "mcp", account: "Configured MCP servers" }
+          : workspace.connection(owner),
+    label: (kind) => (isGitHubKind(kind) ? "GitHub" : isMcpKind(kind) ? "MCP" : "Google"),
   });
   const browser = new BrowserService(db, config, auth, files);
   const computer = new ComputerService(db, config, options.docker);
-  const agent = new AgentService(db, config, workspace, files, actions, browser, computer, github);
+  const agent = new AgentService(
+    db,
+    config,
+    workspace,
+    files,
+    actions,
+    browser,
+    computer,
+    github,
+    mcp,
+  );
   const threadsBackend = resolveThreadsBackend(config);
   const threadStore = new ThreadStore(db);
   const intelligence =
@@ -423,5 +449,5 @@ export async function createApp(
   app.get("/", (c) =>
     c.json({ name: "OpenFuse", app: "http://localhost:8081", health: "/api/health" }),
   );
-  return { app, auth, files, actions, workspace, agent, computer, github };
+  return { app, auth, files, actions, workspace, agent, computer, github, mcp };
 }

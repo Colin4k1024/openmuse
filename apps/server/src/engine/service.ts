@@ -32,6 +32,7 @@ import { AppError } from "../errors.ts";
 import type { Files } from "../files.ts";
 import type { GitHubAuth } from "../github-auth.ts";
 import { backgroundFailure } from "../log.ts";
+import type { McpManager } from "../mcp.ts";
 import { SearchService } from "../search.ts";
 import type { WorkspaceService } from "../workspace.ts";
 import {
@@ -72,6 +73,7 @@ export class AgentService {
     readonly browser: BrowserService,
     readonly computer: ComputerService = new ComputerService(db, config),
     readonly github?: GitHubAuth,
+    readonly mcp?: McpManager,
   ) {
     this.search = new SearchService(db);
     this.worker = new TaskWorker(db, (owner, task, context) => this.execute(owner, task, context), {
