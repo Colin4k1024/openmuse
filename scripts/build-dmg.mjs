@@ -130,7 +130,7 @@ run("ditto", [ELECTRON_DIR, app]);
 const electronResources = join(contents, "Resources");
 // Electron loads the app from Resources/app (its default-app otherwise shows).
 mkdirSync(join(electronResources, "app"), { recursive: true });
-for (const file of ["main.cjs", "preload.cjs", "package.json"])
+for (const file of ["main.cjs", "preload.cjs", "notify-core.cjs", "package.json"])
   cpSync(join(root, "apps/desktop", file), join(electronResources, "app", file));
 // The shell resolves everything else relative to Resources/.
 cpSync(join(build, "deploy/node_modules"), join(resources, "node_modules"), { recursive: true });

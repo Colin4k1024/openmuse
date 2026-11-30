@@ -321,7 +321,11 @@ if (!gotLock) {
     startApiServer();
     createWindow();
     void waitForApi().then((ready) => {
-      if (!ready && !webServerFailure) {
+      if (ready) {
+        startNotificationPolling();
+        return;
+      }
+      if (!webServerFailure) {
         process.stdout.write("[api] not healthy at startup\n");
         // A silent reload loop of a broken page tells the user nothing;
         // show what failed and where the logs are instead.

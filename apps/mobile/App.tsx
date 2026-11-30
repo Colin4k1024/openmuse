@@ -12,7 +12,7 @@ import {
   SquareCheck,
   X,
 } from "lucide-react-native";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   AppState,
@@ -226,6 +226,18 @@ function WorkspaceApp({ token }: { token: string }) {
     } catch {
       /* ignore */
     }
+  }, []);
+  // Desktop shell (issue #33): clicking a native notification opens the task.
+  const openRef = useRef(open);
+  openRef.current = open;
+  useEffect(() => {
+    const desktop = (
+      globalThis as {
+        openfuseDesktop?: { onOpenTask?: (callback: (taskId: string) => void) => () => void };
+      }
+    ).openfuseDesktop;
+    return desktop?.onOpenTask?.((taskId) => openRef.current({ type: "task", taskId }));
+  }, []);
   }, []);
   const close = useCallback(() => setDetail(undefined), []);
   const ask = useCallback((text: string) => {
