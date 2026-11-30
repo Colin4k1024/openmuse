@@ -192,7 +192,7 @@ export async function mcpToolDefinitions(
 ) {
   const descriptors = await manager.listTools();
   return descriptors.map((descriptor) => {
-    let parameters;
+    let parameters: Parameters<typeof defineTool>[0]["parameters"];
     try {
       parameters = convertJsonSchemaToZodSchema(descriptor.inputSchema as never, true);
     } catch {

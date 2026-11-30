@@ -207,10 +207,7 @@ export type EventDraft = z.infer<typeof eventDraftSchema>;
 export type ProposalInput = z.infer<typeof proposalSchema>;
 export type GitHubProposalInput = Extract<ProposalInput, { kind: `github.${string}` }>;
 export type McpProposalInput = Extract<ProposalInput, { kind: "mcp.call" }>;
-export type WorkspaceProposalInput = Exclude<
-  ProposalInput,
-  GitHubProposalInput | McpProposalInput
->;
+export type WorkspaceProposalInput = Exclude<ProposalInput, GitHubProposalInput | McpProposalInput>;
 export const isGitHubProposal = (input: ProposalInput): input is GitHubProposalInput =>
   input.kind.startsWith("github.");
 export interface ActionProposal {

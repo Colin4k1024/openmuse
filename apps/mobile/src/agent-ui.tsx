@@ -1757,6 +1757,16 @@ export function AppsScreen() {
   const [modelLoaded, setModelLoaded] = useState(false);
   const [hasSavedKey, setHasSavedKey] = useState(false);
   const [envOverrides, setEnvOverrides] = useState<string[]>([]);
+  // User-configured MCP tool sources (issue #37). Header values arrive masked
+  // from the server; saving echoes them back and the server keeps the real ones.
+  type McpServerEntry = { name: string; url: string; headers?: Record<string, string> };
+  const [mcpServers, setMcpServers] = useState<McpServerEntry[]>([]);
+  const [mcpStatus, setMcpStatus] = useState<
+    Record<string, { status: string; toolCount: number; error?: string }>
+  >({});
+  const [mcpName, setMcpName] = useState("");
+  const [mcpUrl, setMcpUrl] = useState("");
+  const [mcpHeaders, setMcpHeaders] = useState("");
   useEffect(() => {
     if (data?.identity) {
       setName(data.identity.name);
@@ -1781,12 +1791,14 @@ export function AppsScreen() {
         hasApiKey?: boolean;
         envOverrides?: string[];
         restartRequired?: boolean;
+        mcpServers?: McpServerEntry[];
       }>("/api/agent/model-settings")
       .then((saved) => {
         setModelId(saved.model ?? "");
         setModelEndpoint(saved.openaiBaseUrl ?? "");
         setHasSavedKey(Boolean(saved.hasApiKey));
         setEnvOverrides(saved.envOverrides ?? []);
+        setMcpServers(saved.mcpServers ?? []);
         setModelLoaded(true);
       })
       .catch((e) => {
@@ -1850,6 +1862,82 @@ export function AppsScreen() {
       setError(errorText(e));
     } finally {
       setBusy(false);
+    }
+  }
+  // MCP status: fetched alongside the settings so a failing server is visible.
+  useEffect(() => {
+    if (!settingsOpen) return;
+    void api
+      .request<{ servers: { name: string; status: string; toolCount: number; error?: string }[] }>(
+        "/api/agent/mcp-status",
+      )
+      .then((result) =>
+        setMcpStatus(Object.fromEntries(result.servers.map((entry) => [entry.name, entry]))),
+      )
+      .catch(() => setMcpStatus({}));
+  }, [settingsOpen, modelLoaded, api]);
+  function parseHeaders(text: string) {
+    const headers: Record<string, string> = {};
+    for (const line of text.split("\n")) {
+      if (!line.trim()) continue;
+      const separator = line.indexOf(":");
+      if (separator < 1) throw new Error(`Header "${line.trim()}" must look like "Name: value"`);
+      headers[line.slice(0, separator).trim()] = line.slice(separator + 1).trim();
+    }
+    return headers;
+  }
+  async function saveMcpServers(next: McpServerEntry[]) {
+    setBusy(true);
+    setError("");
+    try {
+      const saved = await api.request<{ mcpServers?: McpServerEntry[] }>(
+        "/api/agent/model-settings",
+        { mcpServers: next },
+        "PUT",
+      );
+      setMcpServers(saved.mcpServers ?? []);
+      setMcpName("");
+      setMcpUrl("");
+      setMcpHeaders("");
+      const desktop = (
+        globalThis as {
+          openfuseDesktop?: { restartServer: () => Promise<{ ok: boolean; error?: string }> };
+        }
+      ).openfuseDesktop;
+      if (desktop) {
+        setModelNote("Saved. Restarting the assistant…");
+        void desktop
+          .restartServer()
+          .then((result) => {
+            if (result?.ok === false) {
+              setError(result.error || "The assistant could not be restarted.");
+              setModelNote("");
+            }
+          })
+          .catch((e) => {
+            setError(e instanceof Error ? e.message : String(e));
+            setModelNote("");
+          });
+      } else {
+        setModelNote("Saved. Restart the API server to connect the MCP servers.");
+      }
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function addMcpServer() {
+    try {
+      const name = mcpName.trim();
+      const url = mcpUrl.trim();
+      const headers = mcpHeaders.trim() ? parseHeaders(mcpHeaders) : undefined;
+      await saveMcpServers([
+        ...mcpServers.filter((server) => server.name !== name),
+        { name, url, ...(headers && Object.keys(headers).length ? { headers } : {}) },
+      ]);
+    } catch (e) {
+      setError(errorText(e));
     }
   }
   async function save(path: string, body: unknown) {
@@ -2077,6 +2165,74 @@ export function AppsScreen() {
               onPress={() => void saveModelSettings(true)}
             >
               Reset to sample assistant
+            </Button>
+          </Card>
+          <Card style={{ gap: 12 }}>
+            <SectionHeading title="MCP tool sources" />
+            <Text style={s.muted}>
+              Connect MCP servers to give the assistant extra tools. Read-only tools run right away;
+              anything that changes something waits for your approval in Activity.
+            </Text>
+            {mcpServers.map((server) => {
+              const status = mcpStatus[server.name];
+              return (
+                <View
+                  key={server.name}
+                  style={[s.row, { justifyContent: "space-between", alignItems: "center" }]}
+                >
+                  <View style={{ flex: 1, gap: 1 }}>
+                    <Text style={{ color: colors.text, fontWeight: "600" }}>{server.name}</Text>
+                    <Text style={s.small}>{server.url}</Text>
+                    <Text style={s.small}>
+                      {status
+                        ? status.status === "ok"
+                          ? `Connected · ${status.toolCount} tools`
+                          : `Unavailable: ${status.error ?? "connection failed"}`
+                        : "Applies on the next assistant restart"}
+                    </Text>
+                  </View>
+                  <Button
+                    small
+                    onPress={() =>
+                      void saveMcpServers(mcpServers.filter((entry) => entry.name !== server.name))
+                    }
+                  >
+                    Remove
+                  </Button>
+                </View>
+              );
+            })}
+            <Field
+              label="Server name"
+              value={mcpName}
+              onChangeText={setMcpName}
+              placeholder="todoist"
+              autoCapitalize="none"
+              autoCorrect={false}
+            />
+            <Field
+              label="Server URL"
+              value={mcpUrl}
+              onChangeText={setMcpUrl}
+              placeholder="https://mcp.example.com/mcp"
+              autoCapitalize="none"
+              autoCorrect={false}
+            />
+            <Field
+              label="Headers (optional, one per line: Name: value)"
+              value={mcpHeaders}
+              onChangeText={setMcpHeaders}
+              placeholder="Authorization: Bearer …"
+              autoCapitalize="none"
+              autoCorrect={false}
+              multiline
+            />
+            <Button
+              busy={busy}
+              disabled={!mcpName.trim() || !mcpUrl.trim()}
+              onPress={() => void addMcpServer()}
+            >
+              Add MCP server
             </Button>
           </Card>
           <Card style={{ gap: 12 }}>

@@ -28,11 +28,11 @@ import type { BrowserService } from "../browser.ts";
 import { ComputerService } from "../computer.ts";
 import type { Config } from "../config.ts";
 import type { Store } from "../db.ts";
-import type { McpManager } from "../mcp.ts";
 import { AppError } from "../errors.ts";
 import type { Files } from "../files.ts";
 import type { GitHubAuth } from "../github-auth.ts";
 import { backgroundFailure } from "../log.ts";
+import type { McpManager } from "../mcp.ts";
 import { SearchService } from "../search.ts";
 import type { WorkspaceService } from "../workspace.ts";
 import {

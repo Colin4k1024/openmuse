@@ -298,7 +298,8 @@ export function readConfig(): Config {
         entry.name.trim() &&
         typeof entry.url === "string" &&
         /^https?:\/\//.test(entry.url);
-      if (!valid) console.warn("[OpenFuse] ignoring an invalid mcpServers entry in agent-settings.json");
+      if (!valid)
+        console.warn("[OpenFuse] ignoring an invalid mcpServers entry in agent-settings.json");
       return valid;
     }),
     jevMode,
