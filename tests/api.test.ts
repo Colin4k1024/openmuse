@@ -366,6 +366,32 @@ test("sample agent streams actual AG-UI events without a model key", async () =>
   assert.match(stream, /Your local calendar has/);
 });
 
+test("sample assistant localizes canned replies to the stored reply language", async () => {
+  await db.put("zh-user", "agent-settings", {
+    id: "identity",
+    name: "Ava",
+    tone: "warm",
+    language: "zh",
+  });
+  const events = await lastValueFrom(
+    new ConversationAgent(config, agent, "zh-user")
+      .run({
+        threadId: "zh-thread",
+        runId: "zh-run",
+        messages: [{ id: "zh-message", role: "user", content: "Show my calendar" }],
+        tools: [],
+        context: [],
+        state: {},
+      })
+      .pipe(toArray()),
+  );
+  const text = events
+    .filter((event) => event.type === EventType.TEXT_MESSAGE_CONTENT)
+    .map((event) => ("delta" in event ? String(event.delta) : ""))
+    .join("");
+  assert.match(text, /你的本地日历有/);
+});
+
 test("guided document delegation streams a rich tool result bound to its saved task", async () => {
   const events = await lastValueFrom(
     sampleRun(
