@@ -15,7 +15,9 @@ import type { AgentService } from "./service.ts";
 const text = z.string().trim().min(1).max(4000);
 
 const modelSettingsSchema = z.object({
-  agentBackend: z.enum(["sample", "model"]).optional(),
+  // Matches Config.agentBackend; dropping "agui" here would silently
+  // erase the backend choice of an agui install on the next save.
+  agentBackend: z.enum(["sample", "model", "agui"]).optional(),
   model: z
     .string()
     .trim()

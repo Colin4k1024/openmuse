@@ -38,25 +38,137 @@ const replyLanguageNames: Record<Exclude<AgentLanguage, "auto">, string> = {
   es: "Spanish",
 };
 
-/** The user's chosen reply language; "auto" (the default) mirrors each message. */
-export async function replyLanguageInstruction(
-  db: { get<T>(owner: string, kind: string, id: string): Promise<T | null> },
+type SettingsStore = { get<T>(owner: string, kind: string, id: string): Promise<T | null> };
+
+/** The user's chosen reply language; "auto" (the default) and unknown values yield none. */
+async function replyLanguage(
+  db: SettingsStore,
   owner: string,
-): Promise<string> {
+): Promise<Exclude<AgentLanguage, "auto"> | undefined> {
   // A store hiccup on a cosmetic preference must never fail the run.
   try {
     const identity = await db.get<AgentIdentity>(owner, "agent-settings", "identity");
     const language = identity?.language;
-    if (!language || language === "auto") return "";
-    const name = replyLanguageNames[language];
+    if (!language || language === "auto") return undefined;
     // A value outside the current enum (e.g. stored by a future version)
-    // degrades to no instruction rather than "Reply in undefined".
-    if (!name) return "";
-    return ` Reply in ${name} unless the person explicitly writes in another language.`;
+    // degrades to no preference rather than "Reply in undefined".
+    return replyLanguageNames[language] ? language : undefined;
   } catch {
-    return "";
+    return undefined;
   }
 }
+
+/** The user's chosen reply language as a system-prompt instruction; mirrors each message by default. */
+export async function replyLanguageInstruction(db: SettingsStore, owner: string): Promise<string> {
+  const language = await replyLanguage(db, owner);
+  if (!language) return "";
+  return ` Reply in ${replyLanguageNames[language]} unless the person explicitly writes in another language.`;
+}
+
+/**
+ * Canned replies of the sample assistant (no model configured), localized per
+ * the stored reply language with an English fallback. The model backend gets
+ * the language through replyLanguageInstruction instead; without this the
+ * out-of-the-box desktop experience ignored the setting entirely.
+ */
+const sampleReplies: Record<
+  Exclude<AgentLanguage, "auto">,
+  {
+    calendar: (events: number) => string;
+    greeting: string;
+    noPdfMail: string;
+    permissionSlipTitle: string;
+    permissionSlipFound: string;
+    taskSaved: (title: string) => string;
+  }
+> = {
+  en: {
+    calendar: (events) =>
+      `Your local calendar has ${events} events. Open Calendar to see the details, or ask me to take care of a document.`,
+    greeting:
+      "What would you like to take off your plate? I can prepare the permission slip, keep an eye on a website, or organize your spending. For open-ended requests, connect a model in Apps.",
+    noPdfMail: "There isn’t an email with a PDF here yet. Open Mail and choose a document first.",
+    permissionSlipTitle: "Complete the permission slip",
+    permissionSlipFound:
+      "I found the permission slip. I’ll prepare a copy and ask for the details I need. You can follow along here or come back when it’s ready for review.",
+    taskSaved: (title) =>
+      `I’ve saved “${title}” in Activity. Connect a model to start this task; your request will be waiting.`,
+  },
+  zh: {
+    calendar: (events) =>
+      `你的本地日历有 ${events} 个日程。打开“日历”查看详情，或者让我帮你处理一份文档。`,
+    greeting:
+      "想让我帮你分担什么？我可以准备许可表、帮你盯一个网站，或者整理你的开销。对于开放式需求，请在“应用”中接入模型。",
+    noPdfMail: "这里还没有带 PDF 的邮件。请先打开“邮件”并选择一个文档。",
+    permissionSlipTitle: "填写许可表",
+    permissionSlipFound:
+      "我找到了许可表。我会准备一份副本，并向你询问所需的信息。你可以在这里跟进，或等它准备好后再来查看。",
+    taskSaved: (title) =>
+      `我已将“${title}”保存到“动态”。接入模型后即可开始此任务；你的请求会一直保留。`,
+  },
+  ja: {
+    calendar: (events) =>
+      `ローカルカレンダーに ${events} 件の予定があります。カレンダーを開いて詳細を確認するか、書類の処理をお任せください。`,
+    greeting:
+      "どんなことを手伝いましょうか？許可申請書の準備、ウェブサイトの監視、支出の整理ができます。自由な依頼には Apps でモデルを接続してください。",
+    noPdfMail: "PDF 付きのメールがまだありません。先にメールを開いて書類を選んでください。",
+    permissionSlipTitle: "許可申請書に記入する",
+    permissionSlipFound:
+      "許可申請書が見つかりました。コピーを用意し、必要な情報をお尋ねします。ここで進行を見るか、レビューできるようになってから戻ってきてください。",
+    taskSaved: (title) =>
+      `「${title}」をアクティビティに保存しました。モデルを接続するとこのタスクを開始できます。リクエストは待機しています。`,
+  },
+  ko: {
+    calendar: (events) =>
+      `로컬 캘린더에 ${events}개의 일정이 있습니다. 캘린더를 열어 자세히 보거나 문서 처리를 맡겨 주세요.`,
+    greeting:
+      "어떤 일을 덜어드릴까요? 허가서 준비, 웹사이트 모니터링, 지출 정리를 도와드릴 수 있어요. 자유로운 요청은 Apps에서 모델을 연결해 주세요.",
+    noPdfMail: "아직 PDF가 첨부된 이메일이 없습니다. 먼저 메일을 열어 문서를 선택해 주세요.",
+    permissionSlipTitle: "허가서 작성하기",
+    permissionSlipFound:
+      "허가서를 찾았습니다. 사본을 준비하고 필요한 정보를 여쭤보겠습니다. 여기에서 진행 상황을 보거나 검토 준비가 되면 다시 확인해 주세요.",
+    taskSaved: (title) =>
+      `"${title}"을(를) 활동에 저장했습니다. 모델을 연결하면 이 작업을 시작할 수 있어요. 요청은 그대로 기다리고 있습니다.`,
+  },
+  de: {
+    calendar: (events) =>
+      `Dein lokaler Kalender hat ${events} Termine. Öffne den Kalender für die Details, oder bitte mich, ein Dokument zu übernehmen.`,
+    greeting:
+      "Was kann ich dir abnehmen? Ich kann die Erlaubnisvorlage vorbereiten, eine Website im Blick behalten oder deine Ausgaben ordnen. Für offene Anfragen verbinde ein Modell in Apps.",
+    noPdfMail:
+      "Hier gibt es noch keine E-Mail mit einem PDF. Öffne zuerst Mail und wähle ein Dokument.",
+    permissionSlipTitle: "Erlaubnisvorlage ausfüllen",
+    permissionSlipFound:
+      "Ich habe die Erlaubnisvorlage gefunden. Ich bereite eine Kopie vor und frage die benötigten Angaben ab. Du kannst hier mitverfolgen oder wiederkommen, wenn sie zur Prüfung bereitliegt.",
+    taskSaved: (title) =>
+      `Ich habe „${title}“ in Aktivität gespeichert. Verbinde ein Modell, um diese Aufgabe zu starten; deine Anfrage wartet.`,
+  },
+  fr: {
+    calendar: (events) =>
+      `Votre calendrier local contient ${events} événements. Ouvrez Calendrier pour voir les détails, ou demandez-moi de m'occuper d'un document.`,
+    greeting:
+      "Que souhaitez-vous me confier ? Je peux préparer l'autorisation, surveiller un site web ou organiser vos dépenses. Pour les demandes ouvertes, connectez un modèle dans Apps.",
+    noPdfMail:
+      "Il n'y a pas encore d'e-mail avec un PDF ici. Ouvrez d'abord Mail et choisissez un document.",
+    permissionSlipTitle: "Remplir l'autorisation",
+    permissionSlipFound:
+      "J'ai trouvé l'autorisation. Je vais en préparer une copie et vous demander les informations nécessaires. Vous pouvez suivre ici ou revenir quand elle sera prête à être relue.",
+    taskSaved: (title) =>
+      `J'ai enregistré « ${title} » dans Activité. Connectez un modèle pour lancer cette tâche ; votre demande restera en attente.`,
+  },
+  es: {
+    calendar: (events) =>
+      `Tu calendario local tiene ${events} eventos. Abre Calendario para ver los detalles, o pídeme que me encargue de un documento.`,
+    greeting:
+      "¿Qué quieres quitarte de encima? Puedo preparar el permiso, vigilar un sitio web u organizar tus gastos. Para peticiones abiertas, conecta un modelo en Apps.",
+    noPdfMail: "Todavía no hay ningún correo con un PDF. Abre Correo y elige primero un documento.",
+    permissionSlipTitle: "Completar el permiso",
+    permissionSlipFound:
+      "Encontré el permiso. Prepararé una copia y te pediré los datos que necesite. Puedes seguirlo aquí o volver cuando esté listo para revisión.",
+    taskSaved: (title) =>
+      `He guardado «${title}» en Actividad. Conecta un modelo para iniciar esta tarea; tu solicitud estará esperando.`,
+  },
+};
 
 export class ConversationAgent extends AbstractAgent {
   constructor(
@@ -505,49 +617,36 @@ export class ConversationAgent extends AbstractAgent {
     });
   }
   private async sample(prompt: string, key: string) {
+    // The sample assistant has no model prompt to inject the language into,
+    // so its canned replies are localized from the stored identity language.
+    const t = sampleReplies[(await replyLanguage(this.service.db, this.owner)) ?? "en"];
     if (/show.*calendar|what.*calendar|plan my day/i.test(prompt)) {
       const w = await this.service.workspace.snapshot(this.owner);
-      return {
-        content: `Your local calendar has ${w.events.length} events. Open Calendar to see the details, or ask me to take care of a document.`,
-      };
+      return { content: t.calendar(w.events.length) };
     }
     if (/what can|help|hello|^hi[!. ]*$/i.test(prompt) && prompt.length < 70)
-      return {
-        content:
-          "What would you like to take off your plate? I can prepare the permission slip, keep an eye on a website, or organize your spending. For open-ended requests, connect a model in Apps.",
-      };
+      return { content: t.greeting };
     if (/permission|pdf|form/i.test(prompt)) {
       const w = await this.service.workspace.snapshot(this.owner);
       const mail = w.mail.find((m) => m.attachments.length && !/^Sent\b/i.test(m.label));
-      if (!mail)
-        return {
-          content:
-            "There isn’t an email with a PDF here yet. Open Mail and choose a document first.",
-        };
+      if (!mail) return { content: t.noPdfMail };
       const task = await this.service.createTask(
         this.owner,
         {
           kind: "document",
           prompt,
-          title: "Complete the permission slip",
+          title: t.permissionSlipTitle,
           input: { messageId: mail.id },
         },
         key,
       );
-      return {
-        content:
-          "I found the permission slip. I’ll prepare a copy and ask for the details I need. You can follow along here or come back when it’s ready for review.",
-        task,
-      };
+      return { content: t.permissionSlipFound, task };
     }
     const task = await this.service.createTask(
       this.owner,
       { kind: "agent", prompt: prompt || "Help with my next task" },
       key,
     );
-    return {
-      content: `I’ve saved “${task.title}” in Activity. Connect a model to start this task; your request will be waiting.`,
-      task,
-    };
+    return { content: t.taskSaved(task.title), task };
   }
 }

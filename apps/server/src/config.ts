@@ -34,7 +34,7 @@ process.env.COPILOTKIT_TELEMETRY_SAMPLE_RATE ??= "1";
  * has no explicit value: env vars always win.
  */
 export interface AgentModelSettings {
-  agentBackend?: "sample" | "model";
+  agentBackend?: "sample" | "model" | "agui";
   model?: string;
   openaiBaseUrl?: string;
   openaiApiKey?: string;
