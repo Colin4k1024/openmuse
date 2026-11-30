@@ -23,7 +23,7 @@ test("only unread, task-linked, never-fired records notify", () => {
     seen,
   );
   assert.deepEqual(
-    picked.map((n) => n.id),
+    picked.map((n: { id: string }) => n.id),
     ["fresh"],
   );
 });
