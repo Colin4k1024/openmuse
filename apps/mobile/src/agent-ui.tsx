@@ -1,3 +1,5 @@
+import * as FileSystem from "expo-file-system/legacy";
+import * as Sharing from "expo-sharing";
 import {
   ArrowRight,
   Bell,
@@ -20,7 +22,7 @@ import {
   X,
 } from "lucide-react-native";
 import { useEffect, useRef, useState } from "react";
-import { ActivityIndicator, Image, Linking, Pressable, Text, View } from "react-native";
+import { ActivityIndicator, Image, Linking, Platform, Pressable, Text, View } from "react-native";
 import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
 import type { Artifact, BrowserSession } from "../../../packages/domain/src";
 import type {
@@ -1862,6 +1864,35 @@ export function AppsScreen() {
       setBusy(false);
     }
   }
+  // Personal data export (issue #36): downloads the JSON archive on web
+  // (the desktop app), shares it via the system sheet on mobile.
+  async function exportData() {
+    setBusy(true);
+    setError("");
+    try {
+      const archive = await api.request<unknown>("/api/agent/export");
+      const json = JSON.stringify(archive, null, 2);
+      const name = `openfuse-export-${new Date().toISOString().slice(0, 10)}.json`;
+      if (Platform.OS === "web") {
+        const url = URL.createObjectURL(new Blob([json], { type: "application/json" }));
+        const anchor = document.createElement("a");
+        anchor.href = url;
+        anchor.download = name;
+        anchor.click();
+        URL.revokeObjectURL(url);
+        return;
+      }
+      const target = `${FileSystem.cacheDirectory}${name}`;
+      await FileSystem.writeAsStringAsync(target, json);
+      if (await Sharing.isAvailableAsync())
+        await Sharing.shareAsync(target, { mimeType: "application/json" });
+      else throw new Error("Sharing is not available on this device.");
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  }
   const shortcuts = [
     {
       section: "mail" as const,
@@ -2068,6 +2099,16 @@ export function AppsScreen() {
               }
             >
               Remember
+            </Button>
+          </Card>
+          <Card style={{ gap: 12 }}>
+            <SectionHeading title="Your data" />
+            <Text style={s.muted}>
+              Everything this install knows about you — conversations, memories, goals, tasks and
+              settings — as one JSON archive. Credentials and API keys are never included.
+            </Text>
+            <Button busy={busy} onPress={() => void exportData()}>
+              {Platform.OS === "web" ? "Download my data" : "Export and share my data"}
             </Button>
           </Card>
         </>

@@ -10,6 +10,7 @@ import type {
 import { createTaskSchema } from "../../../../packages/domain/src/agent.ts";
 import { type AgentModelSettings, agentSettingsFileFor, environmentOverrides } from "../config.ts";
 import { AppError } from "../errors.ts";
+import { buildExport } from "./export.ts";
 import type { AgentService } from "./service.ts";
 
 const text = z.string().trim().min(1).max(4000);
@@ -322,6 +323,23 @@ export function agentRoutes(service: AgentService): Hono<{ Variables: { owner: s
   app.get("/notifications", async (c) =>
     c.json(await service.db.list<AgentNotification>(c.get("owner"), "notifications")),
   );
+  // Personal data export (issue #36): same single-user gate as model
+  // settings — the archive contains the owner's entire local footprint, so
+  // a remote multi-owner deployment must not hand it to one owner.
+  app.get("/export", async (c) => {
+    if (!writableDeployment)
+      throw new AppError("Data export is only available on a local, single-user deployment", 403);
+    const archive = await buildExport(
+      service.db,
+      c.get("owner"),
+      readSettings(service.config.dataDir),
+    );
+    c.header(
+      "content-disposition",
+      `attachment; filename="openfuse-export-${archive.exportedAt.slice(0, 10)}.json"`,
+    );
+    return c.json(archive);
+  });
   app.post("/notifications/:id/read", async (c) => {
     const notification = await service.db.compareAndSwap<AgentNotification>(
       c.get("owner"),
