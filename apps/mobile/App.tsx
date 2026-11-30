@@ -30,6 +30,7 @@ import {
   AppsScreen,
   GoalsScreen,
   IdeasScreen,
+  OnboardingSheet,
 } from "./src/agent-ui";
 import { AgentWorkspaceProvider, useAgentWorkspace } from "./src/agent-workspace";
 import { API_URL, createSession, FuseApi } from "./src/api";
@@ -67,6 +68,8 @@ const titles: Partial<Record<Section, { title: string; subtitle: string }>> = {
   browser: { title: "Browser", subtitle: "Your connected browsing sessions." },
   files: { title: "Files", subtitle: "Documents, forms and filled copies." },
 };
+const ONBOARDING_DISMISSED = "openfuse-onboarding-dismissed";
+
 export default function App() {
   const { t } = useI18n();
   const [token, setToken] = useState("");
@@ -196,6 +199,34 @@ function WorkspaceApp({ token }: { token: string }) {
     [],
   );
   const open = useCallback((next: Detail) => setDetail(next), []);
+  // Desktop first run (issue #32): a fresh install (no settings file, no
+  // identity) gets the onboarding wizard once; dismissal persists on this
+  // device so it never nags again.
+  const [onboarding, setOnboarding] = useState(false);
+  useEffect(() => {
+    if (!workspace) return;
+    const desktop = (globalThis as { openfuseDesktop?: unknown }).openfuseDesktop;
+    if (!desktop) return;
+    try {
+      if (typeof localStorage !== "undefined" && localStorage.getItem(ONBOARDING_DISMISSED)) return;
+    } catch {
+      /* private mode: show it */
+    }
+    void api
+      .request<{ firstRun?: boolean }>("/api/agent/model-settings")
+      .then((settings) => {
+        if (settings.firstRun) setOnboarding(true);
+      })
+      .catch(() => {});
+  }, [api, workspace]);
+  const dismissOnboarding = useCallback(() => {
+    setOnboarding(false);
+    try {
+      if (typeof localStorage !== "undefined") localStorage.setItem(ONBOARDING_DISMISSED, "1");
+    } catch {
+      /* ignore */
+    }
+  }, []);
   const close = useCallback(() => setDetail(undefined), []);
   const ask = useCallback((text: string) => {
     setPrompt({ id: Date.now(), text });
@@ -243,6 +274,7 @@ function WorkspaceApp({ token }: { token: string }) {
               error={error}
               prompt={prompt}
             />
+            {onboarding && <OnboardingSheet onDone={dismissOnboarding} />}
           </ThreadsProvider>
         </ComputerDraftProvider>
       </AgentWorkspaceProvider>

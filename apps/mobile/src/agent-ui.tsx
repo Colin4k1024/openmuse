@@ -1954,6 +1954,138 @@ export function NotificationsSheet() {
     </Sheet>
   );
 }
+/**
+ * First-run onboarding (issue #32): shown once on a fresh desktop install
+ * (no settings file, no identity). Model → reply language → name/tone, then
+ * the desktop bridge restarts the assistant so the model applies without a
+ * manual relaunch. Skippable: the sample assistant keeps working.
+ */
+export function OnboardingSheet({ onDone }: { onDone: () => void }) {
+  const { api } = useWorkspace();
+  const [modelId, setModelId] = useState("");
+  const [modelEndpoint, setModelEndpoint] = useState("");
+  const [modelKey, setModelKey] = useState("");
+  const [language, setLanguage] = useState<AgentLanguage>("auto");
+  const [name, setName] = useState("");
+  const [tone, setTone] = useState<"warm" | "concise" | "thoughtful">("warm");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState("");
+  async function start() {
+    setBusy(true);
+    setError("");
+    try {
+      if (modelId.trim()) {
+        await api.request(
+          "/api/agent/model-settings",
+          {
+            agentBackend: "model",
+            model: modelId.trim(),
+            openaiBaseUrl: modelEndpoint.trim(),
+            ...(modelKey.trim() ? { openaiApiKey: modelKey.trim() } : {}),
+          },
+          "PUT",
+        );
+      }
+      if (name.trim() || language !== "auto")
+        await api.request("/api/agent/identity", {
+          name: name.trim() || "OpenFuse",
+          tone,
+          language,
+        });
+      const desktop = (
+        globalThis as {
+          openfuseDesktop?: { restartServer: () => Promise<{ ok: boolean; error?: string }> };
+        }
+      ).openfuseDesktop;
+      if (modelId.trim() && desktop) {
+        setNote("Saved. Restarting the assistant…");
+        const result = await desktop.restartServer();
+        if (result?.ok === false)
+          throw new Error(result.error || "The assistant could not restart.");
+      }
+      onDone();
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <Sheet
+      title="Welcome — set up your assistant"
+      subtitle="A minute now saves a hunt through settings later. Everything is optional."
+      onClose={onDone}
+    >
+      <Card style={{ gap: 12 }}>
+        <SectionHeading title="Assistant model" />
+        <Text style={s.muted}>
+          Any OpenAI-compatible endpoint works, including a local one. Leave empty to keep the
+          guided sample assistant.
+        </Text>
+        <Field
+          label="Model ID"
+          value={modelId}
+          onChangeText={setModelId}
+          placeholder="openai/gpt-4o-mini"
+          autoCapitalize="none"
+          autoCorrect={false}
+        />
+        <Field
+          label="OpenAI-compatible endpoint (optional)"
+          value={modelEndpoint}
+          onChangeText={setModelEndpoint}
+          placeholder="http://127.0.0.1:11434/v1"
+          autoCapitalize="none"
+          autoCorrect={false}
+        />
+        <Field
+          label="API key (optional)"
+          value={modelKey}
+          onChangeText={setModelKey}
+          placeholder="sk-…"
+          autoCapitalize="none"
+          autoCorrect={false}
+          secureTextEntry
+        />
+      </Card>
+      <Card style={{ gap: 12 }}>
+        <SectionHeading title="Your agent" />
+        <Field label="Name" value={name} onChangeText={setName} placeholder="OpenFuse" />
+        <View style={[s.row, { gap: 8 }]}>
+          {(["warm", "concise", "thoughtful"] as const).map((item) => (
+            <Button key={item} small primary={tone === item} onPress={() => setTone(item)}>
+              {statusLabel(item)}
+            </Button>
+          ))}
+        </View>
+        <Text style={[s.small, { fontWeight: "600", color: colors.text }]}>Reply language</Text>
+        <View style={[s.row, { gap: 8, flexWrap: "wrap" }]}>
+          {languageOptions.map((item) => (
+            <Button
+              key={item.value}
+              small
+              primary={language === item.value}
+              onPress={() => setLanguage(item.value)}
+            >
+              {item.label}
+            </Button>
+          ))}
+        </View>
+      </Card>
+      <ErrorNotice error={error} />
+      {note ? <Text style={s.small}>{note}</Text> : null}
+      <View style={[s.row, { gap: 10 }]}>
+        <Button primary busy={busy} onPress={() => void start()}>
+          Save and start
+        </Button>
+        <Button busy={busy} onPress={onDone}>
+          Skip for now
+        </Button>
+      </View>
+    </Sheet>
+  );
+}
 export function AppsScreen() {
   const { navigate, open, api } = useWorkspace();
   const { t, locale, setLocale, clearLocale, system } = useI18n();
