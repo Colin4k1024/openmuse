@@ -176,12 +176,33 @@ function startWebServer() {
       })
       .pipe(response);
   });
+  let retrying = false;
   server.on("error", (error) => {
     process.stdout.write(`[web] server error: ${error.message}\n`);
     webServerFailure =
       `The app window could not be served: ${error.message}. ` +
-      `Another program is probably using port ${WEB_PORT} — quit it, then reopen OpenFuse.`;
+      `Another program is probably using port ${WEB_PORT} — this page recovers on its own once the port is free.`;
     if (mainWindow) void mainWindow.loadURL(failurePage(webServerFailure));
+    // A port held by a stray process (dev server, zombie child) frees up
+    // eventually; retry the bind instead of leaving a dead window.
+    if (retrying) return;
+    retrying = true;
+    const retry = setInterval(() => {
+      server.close(() => {});
+      try {
+        server.listen(WEB_PORT, "127.0.0.1");
+      } catch {
+        /* still taken; next interval retries */
+      }
+    }, 5000);
+    retry.unref?.();
+    server.once("listening", () => {
+      clearInterval(retry);
+      retrying = false;
+      webServerFailure = "";
+      process.stdout.write("[web] port recovered; loading the app\n");
+      if (mainWindow) void mainWindow.loadURL(`http://127.0.0.1:${WEB_PORT}`);
+    });
   });
   server.listen(WEB_PORT, "127.0.0.1");
 }
@@ -419,11 +440,18 @@ if (!gotLock) {
       }
       if (!webServerFailure) {
         process.stdout.write("[api] not healthy at startup\n");
-        // A silent reload loop of a broken page tells the user nothing;
-        // show what failed and where the logs are instead.
         void mainWindow?.loadURL(
-          failurePage("The local API server did not become healthy in time."),
+          failurePage("The local API server did not become healthy in time. It may still be starting; this page recovers on its own when it is ready."),
         );
+        // Slow cold starts (first-run database init) must not be fatal: keep
+        // waiting in the background and load the app once the API is up.
+        void waitForApi().then((recovered) => {
+          if (recovered && !webServerFailure) {
+            process.stdout.write("[api] became healthy after the timeout; loading the app\n");
+            startNotificationPolling();
+            void mainWindow?.loadURL(`http://127.0.0.1:${WEB_PORT}`);
+          }
+        });
       }
     });
     app.on("activate", () => {
