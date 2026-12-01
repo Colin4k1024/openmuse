@@ -124,6 +124,20 @@ export class Files {
     await this.get(owner, id);
     return readFile(this.pathFor(id));
   }
+  /** Text of an uploaded PDF, bounded for agent context (issue: direct uploads had no read path). */
+  async readText(owner: string, id: string, maxChars = 30000) {
+    const file = await this.get(owner, id);
+    const bytes = await this.bytes(owner, id);
+    const { extractPdfText } = await import("../../../packages/integrations/src/pdf.ts");
+    const { text, truncated } = await extractPdfText(bytes, maxChars);
+    return {
+      id: file.id,
+      name: file.name,
+      pageCount: file.pageCount,
+      text,
+      truncated,
+    };
+  }
   async fill(
     owner: string,
     id: string,

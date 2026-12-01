@@ -184,3 +184,58 @@ test("PDFs whose compressed content expands past the decode limit are rejected",
   // The limit is per load: a concurrent ordinary PDF is unaffected.
   assert.equal(sample.status === "fulfilled" && sample.value.pageCount, 2);
 });
+
+test("extractPdfText reads page text, respects the budget, and rejects junk", async () => {
+  const { extractPdfText } = await import("../packages/integrations/src/pdf.ts");
+  const bytes = await createSamplePdf();
+  const { text, truncated } = await extractPdfText(bytes);
+  assert.match(text, /permission form/i);
+  assert.match(text, /community museum/);
+  assert.equal(truncated, false);
+  // Budget respected and flagged: far smaller than the document text.
+  const bounded = await extractPdfText(bytes, 120);
+  assert.ok(bounded.text.length <= 120);
+  assert.equal(bounded.truncated, true);
+  // Malformed bytes raise a readable PdfError, not an internal exception.
+  await assert.rejects(extractPdfText(new Uint8Array([1, 2, 3])), PdfError);
+});
+
+test("uploaded PDFs are readable as bounded agent context (chat tool path)", async () => {
+  const { mkdtemp, rm } = await import("node:fs/promises");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { createApp } = await import("../apps/server/src/app.ts");
+  const { createStore } = await import("../apps/server/src/db.ts");
+  const directory = await mkdtemp(join(tmpdir(), "openfuse-pdfread-"));
+  const db = await createStore({ dataDir: join(directory, "db") });
+  const server = await createApp(db, {
+    mode: "sample",
+    port: 8787,
+    host: "127.0.0.1",
+    publicUrl: "http://localhost:8787",
+    dataDir: directory,
+    agentBackend: "sample",
+    googleRedirectUri: "http://localhost:8787/api/google/callback",
+    allowedOrigins: [],
+  });
+  try {
+    // A direct upload (not a mail attachment): the path that had no reader.
+    const uploaded = await server.files.import(
+      "local-user",
+      "field-trip.pdf",
+      await createSamplePdf(),
+      "Uploaded in Files",
+    );
+    const read = await server.files.readText("local-user", uploaded.id);
+    assert.equal(read.name, "field-trip.pdf");
+    assert.equal(read.pageCount, 2);
+    assert.match(read.text, /permission form/i);
+    assert.equal(read.truncated, false);
+    const bounded = await server.files.readText("local-user", uploaded.id, 100);
+    assert.ok(bounded.text.length <= 100);
+    assert.equal(bounded.truncated, true);
+  } finally {
+    await db.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
