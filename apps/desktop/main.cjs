@@ -441,7 +441,9 @@ if (!gotLock) {
       if (!webServerFailure) {
         process.stdout.write("[api] not healthy at startup\n");
         void mainWindow?.loadURL(
-          failurePage("The local API server did not become healthy in time. It may still be starting; this page recovers on its own when it is ready."),
+          failurePage(
+            "The local API server did not become healthy in time. It may still be starting; this page recovers on its own when it is ready.",
+          ),
         );
         // Slow cold starts (first-run database init) must not be fatal: keep
         // waiting in the background and load the app once the API is up.
