@@ -132,6 +132,50 @@ export async function inspectPdf(bytes: Uint8Array): Promise<PdfInspection> {
   }, "Cannot inspect PDF: the document contains malformed or unsupported form fields");
 }
 
+/**
+ * Text extraction for agent context (read-only; pdf.js with script
+ * evaluation disabled). Bounded to maxChars so a huge PDF cannot flood a
+ * prompt. Extraction failures surface as PdfError like the other operations.
+ */
+export async function extractPdfText(
+  bytes: Uint8Array,
+  maxChars = 30000,
+): Promise<{ text: string; truncated: boolean }> {
+  try {
+    const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
+    // pdf.js DETACHES the source buffer (transfer semantics); copy first so a
+    // caller's Uint8Array stays valid for reuse (e.g. a later bounded read).
+    const data = new Uint8Array(bytes.byteLength);
+    data.set(bytes);
+    // v6: destroy lives on the loading task; isEvalSupported was removed and
+    // script evaluation is off unless explicitly enabled.
+    const task = pdfjs.getDocument({ data });
+    const doc = await task.promise;
+    try {
+      let text = "";
+      let truncated = false;
+      for (let page = 1; page <= doc.numPages; page += 1) {
+        const content = await (await doc.getPage(page)).getTextContent();
+        const pageText = content.items.map((item) => ("str" in item ? item.str : "")).join(" ");
+        if (text.length + pageText.length + 1 > maxChars) {
+          text += pageText.slice(0, Math.max(0, maxChars - text.length));
+          truncated = true;
+          break;
+        }
+        text += `${pageText}\n`;
+      }
+      return { text: text.trim(), truncated };
+    } finally {
+      await task.destroy();
+    }
+  } catch (error) {
+    if (error instanceof PdfError) throw error;
+    throw new PdfError(
+      `Cannot read PDF text: ${error instanceof Error ? error.message : "malformed document"}`,
+    );
+  }
+}
+
 /** Strip action entry points in the new output; never execute PDF scripts. */
 function removeActions(doc: PDFDocument): void {
   const visited = new Set<PDFObject>();
