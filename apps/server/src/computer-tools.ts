@@ -1,4 +1,3 @@
-import { defineTool } from "@copilotkit/runtime/v2";
 import { z } from "zod";
 import {
   type ComputerService,
@@ -8,6 +7,7 @@ import {
 } from "./computer.ts";
 import { desktopActionSchema, resolution } from "./computer-e2b-desktop.ts";
 import type { ComputerProvider } from "./config.ts";
+import { defineTool } from "./engine/tool-def.ts";
 import type { Files } from "./files.ts";
 
 const dockerInstructions =

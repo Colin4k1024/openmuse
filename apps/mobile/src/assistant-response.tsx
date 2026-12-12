@@ -1,8 +1,8 @@
-import { useCallback, useState } from "react";
-import { Linking, Text, type TextStyle } from "react-native";
+import { useCallback, useMemo, useState } from "react";
+import { Linking, Pressable, Text, View, type TextStyle } from "react-native";
 import Markdown, { type MarkdownStyles, type RenderRules } from "react-native-markdown-renderer";
 import { assistantMarkdown, isSafeAssistantUrl } from "./assistant-markdown";
-import { colors, ErrorNotice } from "./ui";
+import { colors, ErrorNotice, s } from "./ui";
 
 const textStyle = { color: colors.text, fontSize: 16, lineHeight: 24 };
 const style: Partial<MarkdownStyles> = {
@@ -47,17 +47,92 @@ export function AssistantResponse({ content }: { content: string }) {
     );
     return false;
   }, []);
-  return (
-    <>
+
+  // Parse [source: kb:库名/文档] citations and render as styled badges.
+  const sourceRegex = /\[source:\s*kb:([^\]]+)\]/gi;
+  const sources = useMemo(() => {
+    const matches: Array<{ index: number; text: string; label: string }> = [];
+    let m: RegExpExecArray | null;
+    while ((m = sourceRegex.exec(content)) !== null) {
+      matches.push({ index: m.index, text: m[0], label: m[1].trim() });
+    }
+    return matches;
+  }, [content]);
+
+  // If no source citations, render plain markdown.
+  if (!sources.length) {
+    return (
+      <>
+        <Markdown
+          markdownit={assistantMarkdown}
+          style={style}
+          rules={rules}
+          onLinkPress={onLinkPress}
+        >
+          {content}
+        </Markdown>
+        <ErrorNotice error={linkError} />
+      </>
+    );
+  }
+
+  // Split content around source tags and interleave badges.
+  const parts: React.ReactNode[] = [];
+  let last = 0;
+  for (const source of sources) {
+    if (source.index > last) {
+      parts.push(
+        <Markdown
+          key={`md-${last}`}
+          markdownit={assistantMarkdown}
+          style={style}
+          rules={rules}
+          onLinkPress={onLinkPress}
+        >
+          {content.slice(last, source.index)}
+        </Markdown>,
+      );
+    }
+    parts.push(
+      <Pressable
+        key={`src-${source.index}`}
+        style={{
+          flexDirection: "row",
+          alignItems: "center",
+          gap: 5,
+          backgroundColor: colors.sky,
+          borderRadius: 8,
+          paddingHorizontal: 9,
+          paddingVertical: 4,
+          alignSelf: "flex-start",
+          marginVertical: 3,
+        }}
+      >
+        <Text style={{ fontSize: 10, fontWeight: "600", color: colors.blueDark }}>
+          📄 {source.label}
+        </Text>
+      </Pressable>,
+    );
+    last = source.index + source.text.length;
+  }
+  if (last < content.length) {
+    parts.push(
       <Markdown
+        key={`md-${last}`}
         markdownit={assistantMarkdown}
         style={style}
         rules={rules}
         onLinkPress={onLinkPress}
       >
-        {content}
-      </Markdown>
+        {content.slice(last)}
+      </Markdown>,
+    );
+  }
+
+  return (
+    <View>
+      {parts}
       <ErrorNotice error={linkError} />
-    </>
+    </View>
   );
 }

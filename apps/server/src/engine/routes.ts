@@ -10,7 +10,9 @@ import type {
 import { createTaskSchema } from "../../../../packages/domain/src/agent.ts";
 import { type AgentModelSettings, agentSettingsFileFor, environmentOverrides } from "../config.ts";
 import { AppError } from "../errors.ts";
+import { createEmbeddingProvider } from "./embedding.ts";
 import { buildExport } from "./export.ts";
+import { deleteMemoryEmbedding, indexMemory } from "./memory-vector.ts";
 import type { AgentService } from "./service.ts";
 
 const text = z.string().trim().min(1).max(4000);
@@ -249,7 +251,11 @@ export function agentRoutes(service: AgentService): Hono<{ Variables: { owner: s
       source: body.source ?? "You",
       createdAt: new Date().toISOString(),
     };
-    return c.json(await service.db.put(c.get("owner"), "memories", memory), 201);
+    const result = await service.db.put(c.get("owner"), "memories", memory);
+    // Index the embedding asynchronously — don't block the response.
+    if (service.db.pg)
+      indexMemory(service.db.pg, createEmbeddingProvider(), c.get("owner"), memory.id, memory.text);
+    return c.json(result, 201);
   });
   app.post("/memories/:id", async (c) => {
     const body = memorySchema.parse(await c.req.json());
@@ -264,8 +270,11 @@ export function agentRoutes(service: AgentService): Hono<{ Variables: { owner: s
     return c.json(memory);
   });
   app.post("/memories/:id/forget", async (c) => {
-    if (!(await service.db.take(c.get("owner"), "memories", c.req.param("id"))))
+    const owner = c.get("owner");
+    const id = c.req.param("id");
+    if (!(await service.db.take(owner, "memories", id)))
       throw new AppError("Memory not found", 404);
+    if (service.db.pg) deleteMemoryEmbedding(service.db.pg, owner, id);
     return c.json({ ok: true });
   });
   // Review an automatically suggested memory candidate (issue #35):
@@ -279,6 +288,7 @@ export function agentRoutes(service: AgentService): Hono<{ Variables: { owner: s
     if (action === "dismiss") {
       if (!(await service.db.take(owner, "memories", id)))
         throw new AppError("Memory not found", 404);
+      if (service.db.pg) deleteMemoryEmbedding(service.db.pg, owner, id);
       return c.json({ ok: true });
     }
     const memory = await service.db.compareAndSwap<AgentMemory>(
@@ -289,6 +299,9 @@ export function agentRoutes(service: AgentService): Hono<{ Variables: { owner: s
       { status: "active" },
     );
     if (!memory) throw new AppError("Memory candidate not found or already reviewed", 404);
+    // Index the newly-accepted memory for vector search.
+    if (service.db.pg)
+      indexMemory(service.db.pg, createEmbeddingProvider(), owner, memory.id, memory.text);
     return c.json(memory);
   });
   app.post("/identity", async (c) => {

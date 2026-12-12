@@ -208,3 +208,27 @@ test("installs from before the rename keep their access key and data directory",
   await mkdir(join(root, ".openfuse"));
   assert.equal(defaultDataDir(root), ".openfuse");
 });
+
+test("grokApiKey reads GROK_API_KEY env var", (t) => {
+  const old = {
+    GROK_API_KEY: process.env.GROK_API_KEY,
+    WORKSPACE_MODE: process.env.WORKSPACE_MODE,
+    AGENT_BACKEND: process.env.AGENT_BACKEND,
+    HOST: process.env.HOST,
+  };
+  t.after(() => {
+    for (const [key, value] of Object.entries(old)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+  process.env.WORKSPACE_MODE = "sample";
+  process.env.AGENT_BACKEND = "sample";
+  process.env.HOST = "127.0.0.1";
+  delete process.env.GROK_API_KEY;
+  assert.equal(readConfig().grokApiKey, undefined);
+  process.env.GROK_API_KEY = "xai-test-key";
+  assert.equal(readConfig().grokApiKey, "xai-test-key");
+  process.env.GROK_API_KEY = "  ";
+  assert.equal(readConfig().grokApiKey, undefined);
+});

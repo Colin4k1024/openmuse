@@ -211,13 +211,17 @@ test("the model worker keeps the text a model replies with when it calls no tool
   await mock.start();
   const previousBase = process.env.OPENAI_BASE_URL;
   const previousKey = process.env.OPENAI_API_KEY;
+  const previousChatCompletions = process.env.OPENAI_CHAT_COMPLETIONS;
   process.env.OPENAI_BASE_URL = `${mock.url}/v1`;
   process.env.OPENAI_API_KEY = "local-demo-test";
+  process.env.OPENAI_CHAT_COMPLETIONS = "true";
   t.after(async () => {
     if (previousBase === undefined) delete process.env.OPENAI_BASE_URL;
     else process.env.OPENAI_BASE_URL = previousBase;
     if (previousKey === undefined) delete process.env.OPENAI_API_KEY;
     else process.env.OPENAI_API_KEY = previousKey;
+    if (previousChatCompletions === undefined) delete process.env.OPENAI_CHAT_COMPLETIONS;
+    else process.env.OPENAI_CHAT_COMPLETIONS = previousChatCompletions;
     await mock.stop();
   });
   const server = await createApp(db, {

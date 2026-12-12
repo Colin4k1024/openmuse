@@ -1,9 +1,58 @@
 import { createHash } from "node:crypto";
-import { convertJsonSchemaToZodSchema, defineTool } from "@copilotkit/runtime/v2";
+import { z } from "zod";
+import { defineTool } from "./engine/tool-def.ts";
+
+/**
+ * Convert a JSON Schema object to a Zod schema.
+ * Handles the subset commonly found in MCP tool input schemas.
+ */
+function jsonSchemaToZod(schema: Record<string, unknown>, allowUnsupported = true): z.ZodType {
+  if (!schema || typeof schema !== "object") return z.any();
+
+  const type = schema.type;
+  const properties = schema.properties as Record<string, unknown> | undefined;
+  const required = (schema.required as string[] | undefined) ?? [];
+
+  if (type === "object" && properties) {
+    const shape: Record<string, z.ZodType> = {};
+    for (const [key, propSchema] of Object.entries(properties)) {
+      const fieldType = (propSchema as Record<string, unknown>)?.type;
+      const fieldDesc = (propSchema as Record<string, unknown>)?.description as string | undefined;
+
+      let zodField: z.ZodType;
+      if (fieldType === "string") {
+        zodField = z.string();
+      } else if (fieldType === "number" || fieldType === "integer") {
+        zodField = z.number();
+      } else if (fieldType === "boolean") {
+        zodField = z.boolean();
+      } else if (fieldType === "array") {
+        zodField = z.array(z.any());
+      } else if (fieldType === "object") {
+        zodField = jsonSchemaToZod(propSchema as Record<string, unknown>, allowUnsupported);
+      } else {
+        zodField = allowUnsupported ? z.any() : z.unknown();
+      }
+
+      if (fieldDesc) zodField = zodField.describe(fieldDesc);
+      if (!required.includes(key)) zodField = zodField.optional();
+      shape[key] = zodField;
+    }
+    const obj = z.object(shape);
+    return allowUnsupported ? obj.passthrough() : obj;
+  }
+
+  if (type === "string") return z.string();
+  if (type === "number" || type === "integer") return z.number();
+  if (type === "boolean") return z.boolean();
+  if (type === "array") return z.array(z.any());
+
+  return allowUnsupported ? z.any() : z.unknown();
+}
+
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { CallToolResultSchema, ListToolsResultSchema } from "@modelcontextprotocol/sdk/types.js";
-import { z } from "zod";
 import project from "../../../package.json" with { type: "json" };
 import type { McpServerConfig } from "./config.ts";
 
@@ -194,7 +243,7 @@ export async function mcpToolDefinitions(
   return descriptors.map((descriptor) => {
     let parameters: Parameters<typeof defineTool>[0]["parameters"];
     try {
-      parameters = convertJsonSchemaToZodSchema(descriptor.inputSchema as never, true);
+      parameters = jsonSchemaToZod(descriptor.inputSchema as Record<string, unknown>, true);
     } catch {
       // A schema the converter cannot represent must not kill the run; the
       // tool then takes a free-form object and the server validates it.

@@ -4,6 +4,7 @@ import { join } from "node:path";
 import type { Config } from "./config.ts";
 import type { Store } from "./db.ts";
 import { AppError } from "./errors.ts";
+import type { UserService } from "./users.ts";
 
 const digest = (value: string) => createHash("sha256").update(value).digest();
 export class Auth {
@@ -11,8 +12,23 @@ export class Auth {
     private readonly db: Store,
     private readonly config: Config,
     private readonly signingKey: string,
+    private readonly users?: UserService,
   ) {}
   async session(accessKey?: string) {
+    // Multi-user mode: resolve owner from user records (arch-design-v2 §8.2).
+    if (this.config.multiUser) {
+      if (!accessKey) throw new AppError("Access key is required", 401);
+      const user = await this.users!.getByAccessKey(accessKey);
+      if (!user) throw new AppError("Access key is incorrect", 401);
+      const token = randomBytes(32).toString("base64url");
+      await this.db.put("system", "sessions", {
+        id: digest(token).toString("hex"),
+        owner: user.id,
+        expiresAt: Date.now() + 24 * 60 * 60 * 1000,
+      });
+      return { token, mode: this.config.mode, owner: user.id };
+    }
+    // Single-user mode: existing behavior (backward compatible).
     if (
       this.config.mode === "live" &&
       (!accessKey ||
@@ -26,7 +42,7 @@ export class Auth {
       owner: "local-user",
       expiresAt: Date.now() + 24 * 60 * 60 * 1000,
     });
-    return { token, mode: this.config.mode };
+    return { token, mode: this.config.mode, owner: "local-user" };
   }
   async owner(authorization?: string) {
     if (!authorization?.startsWith("Bearer ")) throw new AppError("Sign in to OpenFuse", 401);
@@ -74,12 +90,12 @@ export class Auth {
     return owner;
   }
 }
-export async function createAuth(db: Store, config: Config) {
+export async function createAuth(db: Store, config: Config, users?: UserService) {
   await mkdir(config.dataDir, { recursive: true, mode: 0o700 });
   const key = await readOrCreate(join(config.dataDir, "session-signing-key"), () =>
     randomBytes(32).toString("base64"),
   );
-  return new Auth(db, config, key);
+  return new Auth(db, config, key, users);
 }
 /** Reads a private file, or creates it without replacing another process's value. */
 export async function readOrCreate(path: string, create: () => string) {

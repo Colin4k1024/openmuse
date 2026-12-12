@@ -3,5 +3,8 @@
   "version": "0.1.0",
   "private": true,
   "main": "main.cjs",
-  "description": "OpenFuse desktop shell (packaged as OpenFuse.app with the server and web bundle)"
+  "description": "OpenFuse desktop shell (packaged as OpenFuse.app with the server and web bundle)",
+  "devDependencies": {
+    "electron": "^33.4.11"
+  }
 }

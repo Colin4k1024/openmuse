@@ -1,4 +1,9 @@
-export type QueuedMessage = { id: string; text: string };
+export type QueuedMessage = {
+  id: string;
+  text: string;
+  /** v2: Image data URLs to send with the message as ContentPart[]. */
+  images?: Array<{ dataUrl: string }>;
+};
 type Snapshot = { pending: readonly QueuedMessage[]; running: boolean; paused: boolean };
 
 /** One AG-UI run at a time, while the person can keep composing. */

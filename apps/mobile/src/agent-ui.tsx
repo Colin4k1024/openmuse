@@ -3,6 +3,7 @@ import * as Sharing from "expo-sharing";
 import {
   ArrowRight,
   Bell,
+  BookOpen,
   CalendarDays,
   ChevronRight,
   CircleDollarSign,
@@ -2391,6 +2392,12 @@ export function AppsScreen() {
       title: "Files",
       detail: "PDFs, forms and filled copies",
       icon: FileText,
+    },
+    {
+      section: "knowledge" as const,
+      title: "Knowledge",
+      detail: "Document libraries for grounded answers",
+      icon: BookOpen,
     },
   ];
   return (

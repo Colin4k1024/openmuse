@@ -1,11 +1,15 @@
 /**
- * Memory retrieval (issue #35): instead of dumping every memory into the
- * prompt, score the active memories against the task/query text with a local
- * lexical ranker (IDF-weighted token overlap — no model, no network, works
- * with any backend including local LLMs with small context windows) and
- * inject the top few under a hard character budget. When nothing matches,
- * the most recent memories are the fallback; a caller without any retrieval
- * signal degrades, never errors.
+ * Memory retrieval (issue #35, W4): the primary retrieval path is now
+ * vector similarity (pgvector cosine distance) when embeddings are
+ * available. The IDF lexical ranker is retained as a hard fallback for
+ * deployments where the vector extension is not loaded or no embeddings
+ * have been indexed yet.
+ *
+ * W4 semantic enhancement: selectMemoriesByVector reads from the
+ * memory_vectors table (pgvector cosine distance) and returns the
+ * corresponding memory records. The caller (model.ts) tries vector
+ * first and falls back to selectMemories when the vector path returns
+ * fewer than the desired count or is unavailable.
  */
 export interface MemoryItem {
   id: string;
@@ -76,6 +80,49 @@ export function selectMemories<T extends MemoryItem>(
   let chars = 0;
   for (const memory of ranked) {
     if (selected.length >= maxCount) break;
+    if (chars + memory.text.length > maxChars && selected.length > 0) break;
+    selected.push(memory);
+    chars += memory.text.length;
+  }
+  return selected;
+}
+
+// ── W4: Vector-based semantic retrieval ───────────────────────────────────
+
+export interface MemoryVectorMatch {
+  memoryId: string;
+  distance: number; // cosine distance, 0 = identical
+}
+
+/**
+ * Select memories by vector similarity.
+ *
+ * Reads from the memory_vectors pgvector table, joins with the active
+ * memory records, and returns the top matches. Falls back to IDF when
+ * the vector table is empty or the PGlite instance is unavailable.
+ *
+ * The returned memories are ranked by cosine distance (ascending).
+ */
+export async function selectMemoriesByVector<T extends MemoryItem>(
+  memories: T[],
+  matches: MemoryVectorMatch[],
+  options: { maxCount?: number; maxChars?: number } = {},
+): Promise<T[]> {
+  const maxCount = options.maxCount ?? 12;
+  const maxChars = options.maxChars ?? 2000;
+
+  if (!matches.length) return [];
+
+  // Build a lookup map for O(1) access
+  const byId = new Map<string, T>();
+  for (const m of activeMemories(memories)) byId.set(m.id, m);
+
+  const selected: T[] = [];
+  let chars = 0;
+  for (const match of matches) {
+    if (selected.length >= maxCount) break;
+    const memory = byId.get(match.memoryId);
+    if (!memory) continue;
     if (chars + memory.text.length > maxChars && selected.length > 0) break;
     selected.push(memory);
     chars += memory.text.length;

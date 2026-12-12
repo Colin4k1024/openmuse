@@ -1,37 +1,31 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { invalidModelString, unknownProvider } from "../apps/server/src/engine/tanstack-agent.ts";
+import { invalidModelString, unknownProvider } from "../apps/server/src/provider/router.ts";
 
 const spec = "deepseek/deepseek-v4.1-flash";
 
-test("an unknown provider suggests the openai/ prefix only when a gateway is set", () => {
-  const gateway = unknownProvider("deepseek", spec, "https://gateway.test/v1");
-  assert.match(
-    gateway.message,
-    /^Unknown provider "deepseek" in "deepseek\/deepseek-v4.1-flash"\./,
-  );
-  assert.match(gateway.message, /use "openai\/deepseek\/deepseek-v4.1-flash"\.$/);
-
-  for (const baseUrl of ["", "  "])
-    assert.doesNotMatch(unknownProvider("deepseek", spec, baseUrl).message, /openai\//);
+test("unknown provider returns an error with the provider name", () => {
+  const err = unknownProvider("deepseek", spec);
+  assert.match(err.message, /Unknown provider "deepseek"/);
+  assert.match(err.message, /deepseek\/deepseek-v4.1-flash/);
 });
 
-test("the unknown provider hint reads OPENAI_BASE_URL by default", () => {
-  const previous = process.env.OPENAI_BASE_URL;
-  try {
-    delete process.env.OPENAI_BASE_URL;
-    assert.doesNotMatch(unknownProvider("deepseek", spec).message, /openai\//);
-    process.env.OPENAI_BASE_URL = "https://gateway.test/v1";
-    assert.match(unknownProvider("deepseek", spec).message, /use "openai\//);
-  } finally {
-    if (previous === undefined) delete process.env.OPENAI_BASE_URL;
-    else process.env.OPENAI_BASE_URL = previous;
+test("unknown provider lists supported providers", () => {
+  const err = unknownProvider("foobar", "foobar/model");
+  assert.match(err.message, /openai/);
+  assert.match(err.message, /anthropic/);
+  assert.match(err.message, /grok/);
+});
+
+test("invalid model string explains the provider/model form", () => {
+  for (const bad of ["bare-model", "", "  "]) {
+    assert.throws(
+      () => {
+        throw invalidModelString(bad);
+      },
+      {
+        message: /Invalid model string/,
+      },
+    );
   }
-});
-
-test("a bare model name explains the provider/model form and the gateway pattern", () => {
-  const error = invalidModelString("deepseek-v4-pro");
-  assert.match(error.message, /provider\/model/);
-  assert.match(error.message, /openai\/<model>/);
-  assert.match(error.message, /OPENAI_CHAT_COMPLETIONS/);
 });

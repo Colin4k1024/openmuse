@@ -1,4 +1,9 @@
-import { CopilotKitProvider } from "@copilotkit/react-native/headless";
+import {
+  ChatStoreProvider,
+  ThreadsStoreProvider,
+  ToolRenderRegistryProvider,
+  useThreadsApi,
+} from "./src/stores";
 import { StatusBar } from "expo-status-bar";
 import {
   Bell,
@@ -39,7 +44,13 @@ import { ComputerEntry } from "./src/computer";
 import { ComputerDraftProvider } from "./src/computer-drafts";
 import { Details } from "./src/details";
 import { useI18n } from "./src/i18n";
-import { BrowserScreen, CalendarScreen, FilesScreen, MailScreen } from "./src/screens";
+import {
+  BrowserScreen,
+  CalendarScreen,
+  FilesScreen,
+  KnowledgeScreen,
+  MailScreen,
+} from "./src/screens";
 import { ThreadsProvider, ThreadsSheet, useFuseThread } from "./src/threads";
 import { Button, Card, colors, ErrorNotice, Field, IconButton, Mascot, s } from "./src/ui";
 import { type Detail, useWorkspace, WorkspaceContext } from "./src/workspace";
@@ -95,12 +106,13 @@ export default function App() {
     <SafeAreaProvider>
       <StatusBar style="dark" />
       {token ? (
-        <CopilotKitProvider
-          runtimeUrl={`${API_URL}/api/copilotkit`}
-          headers={{ Authorization: `Bearer ${token}` }}
-        >
-          <WorkspaceApp token={token} />
-        </CopilotKitProvider>
+        <ChatStoreProvider token={token} runtimeUrl={`${API_URL}/api/copilotkit`}>
+          <ToolRenderRegistryProvider>
+            <ThreadsStoreProvider>
+              <WorkspaceApp token={token} />
+            </ThreadsStoreProvider>
+          </ToolRenderRegistryProvider>
+        </ChatStoreProvider>
       ) : (
         <SafeAreaView
           style={{
@@ -151,6 +163,8 @@ export default function App() {
 function WorkspaceApp({ token }: { token: string }) {
   const { t } = useI18n();
   const api = useMemo(() => new FuseApi(token), [token]);
+  const setThreadsApi = useThreadsApi();
+  useEffect(() => { setThreadsApi(api); }, [api, setThreadsApi]);
   const [workspace, setWorkspace] = useState<Workspace>();
   const [section, setSection] = useState<Section>("chat");
   const [detail, setDetail] = useState<Detail>();
@@ -347,13 +361,15 @@ function WorkspaceShell({
           ? BrowserScreen
           : section === "files"
             ? FilesScreen
-            : section === "activity"
-              ? AgentActivityScreen
-              : section === "ideas"
-                ? IdeasScreen
-                : section === "goals"
-                  ? GoalsScreen
-                  : AppsScreen;
+            : section === "knowledge"
+              ? KnowledgeScreen
+              : section === "activity"
+                ? AgentActivityScreen
+                : section === "ideas"
+                  ? IdeasScreen
+                  : section === "goals"
+                    ? GoalsScreen
+                    : AppsScreen;
   const utility = ["mail", "calendar", "browser", "files"].includes(section);
   return (
     <>

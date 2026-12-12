@@ -47,6 +47,7 @@ import {
   nextRunAfter,
 } from "./digest.ts";
 import { analyzeSpending } from "./finance.ts";
+import type { KnowledgeBaseService } from "./kb/service.ts";
 import { executeModelTask, taskAnswers } from "./model.ts";
 import {
   countPageDiff,
@@ -65,6 +66,8 @@ const terminal = new Set(["succeeded", "failed", "cancelled"]);
 export class AgentService {
   readonly worker: TaskWorker;
   readonly search: SearchService;
+  /** 🆕 v3: Knowledge base service (set after construction). */
+  kb?: KnowledgeBaseService;
   private maintenance?: ReturnType<typeof setInterval>;
   private refreshing = false;
   constructor(

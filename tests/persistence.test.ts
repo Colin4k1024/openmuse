@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -13,6 +13,61 @@ test("fresh nested data directory starts and survives a database restart", async
     await first.put("owner", "actions", { id: "action1", status: "executing" });
     await first.close();
     const second = await createStore(options);
+    await second.recoverInterruptedActions();
+    assert.equal((await second.get("owner", "actions", "action1"))?.status, "outcome_unknown");
+    await second.close();
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("data directory with existing records survives restart without data loss", async () => {
+  const root = await mkdtemp(join(tmpdir(), "openfuse-db2-"));
+  try {
+    const options = { dataDir: join(root, "pgdata") };
+    // First run: write several records of different kinds.
+    const first = await createStore(options);
+    await first.put("alice", "goals", { id: "g1", title: "Ship B3 fix" });
+    await first.put("alice", "tasks", { id: "t1", goalId: "g1", status: "running" });
+    await first.put("alice", "settings", { id: "theme", value: "dark" });
+    await first.put("bob", "actions", { id: "a1", status: "awaiting_review" });
+    await first.close();
+    // Second run: reopen and verify every record is intact.
+    const second = await createStore(options);
+    assert.deepEqual(await second.get("alice", "goals", "g1"), {
+      id: "g1",
+      title: "Ship B3 fix",
+    });
+    assert.deepEqual(await second.get("alice", "tasks", "t1"), {
+      id: "t1",
+      goalId: "g1",
+      status: "running",
+    });
+    assert.deepEqual(await second.get("alice", "settings", "theme"), {
+      id: "theme",
+      value: "dark",
+    });
+    assert.deepEqual(await second.get("bob", "actions", "a1"), {
+      id: "a1",
+      status: "awaiting_review",
+    });
+    await second.close();
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("startup survives a stale postmaster.pid from an unclean shutdown", async () => {
+  const root = await mkdtemp(join(tmpdir(), "openfuse-db3-"));
+  try {
+    const dataDir = join(root, "pgdata");
+    const first = await createStore({ dataDir });
+    await first.put("owner", "actions", { id: "action1", status: "executing" });
+    await first.close();
+    // Simulate an unclean shutdown by writing a stale postmaster.pid.
+    await writeFile(join(dataDir, "postmaster.pid"), "99999\n/data\n0\n5432\n\n\n");
+    // Reopening must succeed — the recovery removes the stale lock file.
+    const second = await createStore({ dataDir });
     await second.recoverInterruptedActions();
     assert.equal((await second.get("owner", "actions", "action1"))?.status, "outcome_unknown");
     await second.close();

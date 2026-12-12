@@ -3,6 +3,7 @@ import * as FileSystem from "expo-file-system/legacy";
 import {
   ArrowDownToLine,
   ArrowUpRight,
+  BookOpen,
   CalendarDays,
   Check,
   CheckCheck,
@@ -19,6 +20,7 @@ import {
   Search,
   ShieldCheck,
   Sparkles,
+  Trash2,
   Upload,
 } from "lucide-react-native";
 import { useEffect, useState } from "react";
@@ -41,6 +43,7 @@ import type {
   EmailDraft,
 } from "../../../packages/domain/src";
 import { API_URL } from "./api";
+import type { KbDocument, KnowledgeBase } from "./api";
 import { browserAddress } from "./browser-address";
 import { localDateTime, startOfZonedDay, zonedInstant } from "./date-time";
 import { useI18n } from "./i18n";
@@ -1392,7 +1395,7 @@ export function ConnectionsScreen({ query = "" }: { query?: string }) {
                   w.runtime.richThreads
                     ? w.runtime.threadsBackend === "local"
                       ? "Local storage"
-                      : "CopilotKit Intelligence"
+                      : "OpenFuse Intelligence"
                     : "Not connected"
                 }
               />
@@ -1495,4 +1498,394 @@ function capabilityLabel(value: string) {
     "calendar.readonly": "Read calendars",
   };
   return names[scope] || scope;
+}
+
+// ── Knowledge Base (v3 RAG) ──────────────────────────────────────────────────
+
+export function KnowledgeScreen() {
+  const { api, refresh } = useWorkspace();
+  const [kbs, setKbs] = useState<KnowledgeBase[]>([]);
+  const [selected, setSelected] = useState<KnowledgeBase | null>(null);
+  const [detail, setDetail] = useState<(KnowledgeBase & { documents: KbDocument[] }) | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [detailLoading, setDetailLoading] = useState(false);
+  const [error, setError] = useState("");
+  const [creating, setCreating] = useState(false);
+  const [name, setName] = useState("");
+  const [desc, setDesc] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  const loadList = useCallback(() => {
+    let active = true;
+    setLoading(true);
+    setError("");
+    void api
+      .listKnowledgeBases()
+      .then((list) => { if (active) setKbs(list); })
+      .catch((e) => { if (active) setError(e instanceof Error ? e.message : String(e)); })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [api]);
+
+  useEffect(() => { return loadList(); }, [loadList]);
+
+  const loadDetail = useCallback(
+    (kbId: string) => {
+      let active = true;
+      setDetailLoading(true);
+      setError("");
+      void api
+        .getKnowledgeBase(kbId)
+        .then((d) => { if (active) setDetail(d); })
+        .catch((e) => { if (active) setError(e instanceof Error ? e.message : String(e)); })
+        .finally(() => { if (active) setDetailLoading(false); });
+      return () => { active = false; };
+    },
+    [api],
+  );
+
+  function select(kb: KnowledgeBase) {
+    setSelected(kb);
+    loadDetail(kb.id);
+  }
+
+  function back() {
+    setSelected(null);
+    setDetail(null);
+    loadList();
+  }
+
+  async function create() {
+    if (!name.trim()) return;
+    setBusy(true);
+    setError("");
+    try {
+      await api.createKnowledgeBase({ name: name.trim(), description: desc.trim() || undefined });
+      setName("");
+      setDesc("");
+      setCreating(false);
+      await loadList();
+      await refresh();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function removeKb(kbId: string) {
+    setBusy(true);
+    setError("");
+    try {
+      await api.deleteKnowledgeBase(kbId);
+      if (selected?.id === kbId) back();
+      await loadList();
+      await refresh();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  // ── Detail (selected KB) ──────────────────────────────────────────────────
+
+  if (selected) {
+    return (
+      <KnowledgeBaseDetail
+        kb={detail}
+        loading={detailLoading}
+        error={error}
+        onBack={back}
+        onUpload={() => {
+          if (selected) loadDetail(selected.id);
+        }}
+        onDeleteDoc={(docId) => {
+          setBusy(true);
+          setError("");
+          void api
+            .deleteKbDocument(selected.id, docId)
+            .then(() => { loadDetail(selected.id); loadList(); })
+            .catch((e) => setError(e instanceof Error ? e.message : String(e)))
+            .finally(() => setBusy(false));
+        }}
+      />
+    );
+  }
+
+  // ── List (all KBs) ────────────────────────────────────────────────────────
+
+  return (
+    <View style={{ gap: 20 }}>
+      <View style={s.between}>
+        <Text style={s.muted}>Upload documents and ask questions grounded in your own knowledge.</Text>
+        <Button primary icon={Plus} onPress={() => setCreating(true)}>
+          New library
+        </Button>
+      </View>
+      <ErrorNotice error={error} />
+      {creating && (
+        <Card>
+          <Field label="Library name">
+            <TextInput
+              value={name}
+              onChangeText={setName}
+              placeholder="e.g. Project docs"
+              placeholderTextColor={colors.muted}
+              style={s.input}
+              autoFocus
+            />
+          </Field>
+          <Field label="Description (optional)">
+            <TextInput
+              value={desc}
+              onChangeText={setDesc}
+              placeholder="What's in this library?"
+              placeholderTextColor={colors.muted}
+              style={s.input}
+            />
+          </Field>
+          <View style={[s.row, { gap: 10 }]}>
+            <Button primary busy={busy} disabled={!name.trim()} onPress={() => void create()}>
+              Create
+            </Button>
+            <Button onPress={() => setCreating(false)}>Cancel</Button>
+          </View>
+        </Card>
+      )}
+      {loading ? (
+        <Card>
+          <View style={[s.row, { gap: 10, paddingVertical: 35, justifyContent: "center" }]}>
+            <ActivityIndicator size="small" color={colors.blueDark} />
+            <Text style={s.muted}>Loading your libraries…</Text>
+          </View>
+        </Card>
+      ) : kbs.length ? (
+        <Card>
+          {kbs.map((kb, i) => (
+            <KnowledgeBaseRow
+              key={kb.id}
+              kb={kb}
+              index={i}
+              onSelect={() => select(kb)}
+              onDelete={(id) => void removeKb(id)}
+            />
+          ))}
+        </Card>
+      ) : (
+        <Card>
+          <Empty
+            icon={BookOpen}
+            title="Your first knowledge library"
+            detail="Create a library and upload documents to ground your chats in your own information."
+          >
+            <Button primary icon={Plus} onPress={() => setCreating(true)}>
+              Create a library
+            </Button>
+          </Empty>
+        </Card>
+      )}
+    </View>
+  );
+}
+
+function KnowledgeBaseRow({
+  kb,
+  index,
+  onSelect,
+  onDelete,
+}: {
+  kb: KnowledgeBase;
+  index: number;
+  onSelect: () => void;
+  onDelete: (id: string) => void;
+}) {
+  const [confirming, setConfirming] = useState(false);
+  return (
+    <Pressable
+      onPress={onSelect}
+      style={[
+        s.row,
+        { gap: 14, paddingVertical: 18, borderTopWidth: index ? 1 : 0, borderTopColor: colors.line },
+      ]}
+    >
+      <View style={[s.iconBox, { backgroundColor: colors.lavender }]}>
+        <BookOpen size={18} color={colors.text} />
+      </View>
+      <View style={{ flex: 1, gap: 4 }}>
+        <Text style={s.heading}>{kb.name}</Text>
+        <Text style={s.small}>
+          {kb.documentCount} {kb.documentCount === 1 ? "document" : "documents"} ·{" "}
+          {kb.chunkCount} chunks · {formatBytes(kb.totalSizeBytes)}
+        </Text>
+        {kb.description ? <Text style={s.muted}>{kb.description}</Text> : null}
+      </View>
+      {confirming ? (
+        <View style={[s.row, { gap: 6 }]}>
+          <Button small danger onPress={() => { onDelete(kb.id); setConfirming(false); }}>
+            Delete
+          </Button>
+          <Button small onPress={() => setConfirming(false)}>
+            Keep
+          </Button>
+        </View>
+      ) : (
+        <View style={[s.row, { gap: 4 }]}>
+          <IconButton icon={Trash2} label="Delete library" onPress={() => setConfirming(true)} />
+          <ChevronRight size={16} color={colors.muted} />
+        </View>
+      )}
+    </Pressable>
+  );
+}
+
+function KnowledgeBaseDetail({
+  kb,
+  loading,
+  error,
+  onBack,
+  onUpload,
+  onDeleteDoc,
+}: {
+  kb: (KnowledgeBase & { documents: KbDocument[] }) | null;
+  loading: boolean;
+  error: string;
+  onBack: () => void;
+  onUpload: () => void;
+  onDeleteDoc: (docId: string) => void;
+}) {
+  const { api } = useWorkspace();
+  const [uploading, setUploading] = useState(false);
+  const [uploadError, setUploadError] = useState("");
+  const [deletingDoc, setDeletingDoc] = useState<string | null>(null);
+
+  async function upload() {
+    setUploadError("");
+    setUploading(true);
+    try {
+      const result = await DocumentPicker.getDocumentAsync({
+        type: ["application/pdf", "text/markdown", "text/plain", "text/*"],
+        copyToCacheDirectory: true,
+      });
+      if (result.canceled || !kb) return;
+      const file = result.assets[0];
+      if (Platform.OS === "web") {
+        const form = new FormData();
+        if (!file.file) throw new Error("The selected file could not be read.");
+        form.append("file", file.file, file.name);
+        await api.request<KbDocument>(`/api/kb/${kb.id}/documents`, form);
+      } else {
+        const uploadResult = await FileSystem.uploadAsync(
+          `${API_URL}/api/kb/${kb.id}/documents`,
+          file.uri,
+          {
+            httpMethod: "POST",
+            uploadType: FileSystem.FileSystemUploadType.MULTIPART,
+            fieldName: "file",
+            headers: { Authorization: `Bearer ${api.token}` },
+          },
+        );
+        const payload = JSON.parse(uploadResult.body);
+        if (uploadResult.status < 200 || uploadResult.status >= 300)
+          throw new Error(payload.error || "Could not upload this document.");
+      }
+      onUpload();
+    } catch (e) {
+      setUploadError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setUploading(false);
+    }
+  }
+
+  return (
+    <View style={{ gap: 20 }}>
+      <View style={s.between}>
+        <Button small icon={ChevronLeft} onPress={onBack}>
+          {kb?.name || "Back"}
+        </Button>
+        <Button primary icon={Upload} busy={uploading} disabled={!kb} onPress={() => void upload()}>
+          Upload
+        </Button>
+      </View>
+      <ErrorNotice error={error || uploadError} />
+      {loading ? (
+        <Card>
+          <View style={[s.row, { gap: 10, paddingVertical: 35, justifyContent: "center" }]}>
+            <ActivityIndicator size="small" color={colors.blueDark} />
+            <Text style={s.muted}>Loading documents…</Text>
+          </View>
+        </Card>
+      ) : kb?.documents.length ? (
+        <Card>
+          {kb.documents.map((doc, i) => (
+            <View
+              key={doc.id}
+              style={[
+                s.row,
+                { gap: 14, paddingVertical: 18, borderTopWidth: i ? 1 : 0, borderTopColor: colors.line },
+              ]}
+            >
+              <View style={[s.iconBox, { backgroundColor: colors.green }]}>
+                <FileText size={18} color={colors.text} />
+              </View>
+              <View style={{ flex: 1, gap: 4 }}>
+                <Text style={s.heading}>{doc.fileName}</Text>
+                <Text style={s.small}>
+                  {formatBytes(doc.sizeBytes)} · {doc.chunkCount} chunks
+                </Text>
+                <View style={[s.row, { gap: 8 }]}>
+                  <Chip tint={statusColor(doc.status)}>{doc.status}</Chip>
+                  {doc.errorMessage && (
+                    <Text style={[s.small, { color: colors.danger, flex: 1 }]} numberOfLines={1}>
+                      {doc.errorMessage}
+                    </Text>
+                  )}
+                </View>
+              </View>
+              <IconButton
+                icon={Trash2}
+                label="Delete document"
+                busy={deletingDoc === doc.id}
+                onPress={() => {
+                  setDeletingDoc(doc.id);
+                  onDeleteDoc(doc.id);
+                }}
+              />
+            </View>
+          ))}
+        </Card>
+      ) : kb && !loading ? (
+        <Card>
+          <Empty
+            icon={FileText}
+            title="No documents yet"
+            detail="Upload a PDF, Markdown, or text file to start building your knowledge base."
+          >
+            <Button primary icon={Upload} onPress={() => void upload()}>
+              Upload a document
+            </Button>
+          </Empty>
+        </Card>
+      ) : null}
+    </View>
+  );
+}
+
+function statusColor(status: string): string {
+  switch (status) {
+    case "indexed": return colors.green;
+    case "error": return "#FBEFED";
+    case "uploading":
+    case "parsing":
+    case "chunking":
+    case "embedding":
+    case "storing": return colors.sky;
+    default: return colors.canvas;
+  }
+}
+
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }

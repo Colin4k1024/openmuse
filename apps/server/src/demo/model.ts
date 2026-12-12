@@ -1,15 +1,41 @@
 import { randomUUID } from "node:crypto";
-import {
-  type ChatCompletionRequest,
-  type ChatMessage,
-  type FixtureResponse,
-  getTextContent,
-  LLMock,
-} from "@copilotkit/aimock";
+import { once } from "node:events";
+import { createServer } from "node:http";
 import { z } from "zod";
 import { aquariumFixture, schoolTripFixture } from "./jev-fixture.ts";
 
 export const demoModel = "openai/openfuse-browser-demo";
+
+// ── Local type replacements for the removed @copilotkit/aimock ──────────
+
+export interface ChatCompletionRequest {
+  model: string;
+  messages: ChatMessage[];
+  tools?: Array<{ function: { name: string } }>;
+}
+
+export interface ChatMessage {
+  role: string;
+  content?: string | null;
+  tool_calls?: Array<{
+    id: string;
+    function: { name: string; arguments: string };
+  }>;
+  tool_call_id?: string;
+}
+
+export interface FixtureResponse {
+  content?: string;
+  toolCalls?: Array<{ id: string; name: string; arguments: string }>;
+}
+
+export function getTextContent(content: string | null | undefined): string {
+  if (typeof content === "string") return content;
+  if (content === null || content === undefined) return "";
+  return String(content);
+}
+
+// ── Same demo logic as before (unchanged from the original) ─────────────
 
 const pageSchema = z.object({
   sessionId: z.string().min(1),
@@ -65,12 +91,12 @@ function summarizePage(message: ChatMessage): FixtureResponse {
         ];
       })
       .slice(0, 3);
-    introduction = "Exhibits from the aquarium’s own guide:";
+    introduction = "Exhibits from the aquarium's own guide:";
   } else {
     excerpts = lines
       .filter((line) => line.length >= 45 && /agent|copilotkit|ag.ui|framework/i.test(line))
       .slice(0, 3);
-    introduction = "From CopilotKit’s current page:";
+    introduction = "From CopilotKit's current page:";
   }
   if (!excerpts.length) {
     excerpts = lines.filter((line) => line.length >= 30).slice(0, 3);
@@ -150,7 +176,7 @@ function demoMailResponse(request: ChatCompletionRequest, turn: ChatMessage[]): 
     const message = parsed.success ? parsed.data.messages.at(-1) : undefined;
     if (!message)
       return {
-        content: "I couldn’t read the school-trip email. Check the mail result and try again.",
+        content: "I couldn't read the school-trip email. Check the mail result and try again.",
       };
     const paragraphs = message.body
       .split(/\n\s*\n/)
@@ -160,24 +186,26 @@ function demoMailResponse(request: ChatCompletionRequest, turn: ChatMessage[]): 
     if (!paragraphs.length)
       return { content: "The email was found, but it did not include readable trip details." };
     return {
-      content: `From ${message.sender}:\n“${message.subject}”\n\n${paragraphs.join("\n\n")}\n\nI can look up the aquarium next.`,
+      content: `From ${message.sender}:\n\u201C${message.subject}\u201D\n\n${paragraphs.join("\n\n")}\n\nI can look up the aquarium next.`,
     };
   }
   const search = turnResult(turn, "search_mail", "call_openfuse_demo_mail_search_");
   if (search) {
     const parsed = z
-      .object({ matches: z.array(z.object({ threadId: z.string(), subject: z.string() })) })
+      .object({
+        matches: z.array(z.object({ threadId: z.string(), subject: z.string() })),
+      })
       .safeParse(parseResult(search));
     if (!parsed.success)
-      return { content: "I couldn’t check your inbox. Check the mail connection and try again." };
+      return { content: "I couldn't check your inbox. Check the mail connection and try again." };
     const match = parsed.data.matches[0];
-    if (!match) return { content: "I didn’t find a school-trip email in the connected mailbox." };
+    if (!match) return { content: "I didn't find a school-trip email in the connected mailbox." };
     if (!request.tools?.some((tool) => tool.function.name === "read_mail_thread"))
       return {
         content: "The email reader is unavailable. Open Mail to read the matching message.",
       };
     return {
-      content: "I found the school’s reminder. I’ll read the details.",
+      content: "I found the school's reminder. I'll read the details.",
       toolCalls: [
         {
           id: `call_openfuse_demo_mail_read_${randomUUID()}`,
@@ -190,7 +218,7 @@ function demoMailResponse(request: ChatCompletionRequest, turn: ChatMessage[]): 
   if (!request.tools?.some((tool) => tool.function.name === "search_mail"))
     return { content: "Mail search is unavailable. Connect the mailbox before checking email." };
   return {
-    content: "I’ll check your inbox for the school trip.",
+    content: "I'll check your inbox for the school trip.",
     toolCalls: [
       {
         id: `call_openfuse_demo_mail_search_${randomUUID()}`,
@@ -205,25 +233,26 @@ function demoTripResponse(request: ChatCompletionRequest, turn: ChatMessage[]): 
   const choice = turnResult(turn, "present_choices", "call_openfuse_demo_jev_");
   if (choice) {
     const parsed = z
-      .object({ panel: z.object({ id: z.string() }).nullable(), error: z.string().optional() })
+      .object({
+        panel: z.object({ id: z.string() }).nullable(),
+        error: z.string().optional(),
+      })
       .safeParse(parseResult(choice));
     return parsed.success && parsed.data.panel
-      ? { content: "I found the school reminder. Choose what you’d like to work on first." }
+      ? { content: "I found the school reminder. Choose what you'd like to work on first." }
       : {
           content:
-            "I couldn’t prepare the trip choices. Please try again when choices are available.",
+            "I couldn't prepare the trip choices. Please try again when choices are available.",
         };
   }
   const read = turnResult(turn, "read_mail_thread", "call_openfuse_demo_mail_read_");
   if (read) {
     const parsed = z
-      .object({
-        messages: z.array(schoolMessageSchema),
-      })
+      .object({ messages: z.array(schoolMessageSchema) })
       .safeParse(parseResult(read));
     const message = parsed.success ? parsed.data.messages.findLast(isSchoolTripMessage) : undefined;
     if (!message)
-      return { content: "I couldn’t verify the school-trip email. Check Mail and try again." };
+      return { content: "I couldn't verify the school-trip email. Check Mail and try again." };
     const search = turnResult(turn, "search_mail", "call_openfuse_demo_mail_search_");
     const searched = z
       .object({
@@ -240,7 +269,7 @@ function demoTripResponse(request: ChatCompletionRequest, turn: ChatMessage[]): 
         )?.threadId
       : undefined;
     if (!mailThreadId)
-      return { content: "I couldn’t verify which school-trip thread was read. Please retry." };
+      return { content: "I couldn't verify which school-trip thread was read. Please retry." };
     if (!request.tools?.some((tool) => tool.function.name === "present_choices"))
       return {
         content:
@@ -248,7 +277,7 @@ function demoTripResponse(request: ChatCompletionRequest, turn: ChatMessage[]): 
       };
     return {
       content:
-        "The school reminder mentions the permission slip and trip details. I’ll lay out the next steps.",
+        "The school reminder mentions the permission slip and trip details. I'll lay out the next steps.",
       toolCalls: [
         {
           id: `call_openfuse_demo_jev_${randomUUID()}`,
@@ -274,17 +303,17 @@ function demoTripResponse(request: ChatCompletionRequest, turn: ChatMessage[]): 
         ),
       })
       .safeParse(parseResult(search));
-    if (!parsed.success) return { content: "I couldn’t check the mailbox for the school trip." };
+    if (!parsed.success) return { content: "I couldn't check the mailbox for the school trip." };
     const match = parsed.data.matches.find(
       (candidate) =>
         /lincoln middle school/i.test(candidate.sender) &&
         /permission|trip|aquarium/i.test(candidate.subject),
     );
-    if (!match) return { content: "I didn’t find a school-trip email in the sample mailbox." };
+    if (!match) return { content: "I didn't find a school-trip email in the sample mailbox." };
     if (!request.tools?.some((tool) => tool.function.name === "read_mail_thread"))
       return { content: "The email reader is unavailable." };
     return {
-      content: "I found the school reminder. I’ll read it before suggesting next steps.",
+      content: "I found the school reminder. I'll read it before suggesting next steps.",
       toolCalls: [
         {
           id: `call_openfuse_demo_mail_read_${randomUUID()}`,
@@ -297,7 +326,7 @@ function demoTripResponse(request: ChatCompletionRequest, turn: ChatMessage[]): 
   if (!request.tools?.some((tool) => tool.function.name === "search_mail"))
     return { content: "Mail search is unavailable. Connect the sample mailbox and try again." };
   return {
-    content: "I’ll check the sample school email first.",
+    content: "I'll check the sample school email first.",
     toolCalls: [
       {
         id: `call_openfuse_demo_mail_search_${randomUUID()}`,
@@ -317,11 +346,11 @@ function demoSchoolChoiceResponse(
   if (!mail)
     return {
       content:
-        "I can’t find the verified school-trip email in this conversation. Please start with the trip request again.",
+        "I can't find the verified school-trip email in this conversation. Please start with the trip request again.",
     };
   if (choice === "review")
     return {
-      content: `From ${mail.sender}, “${mail.subject}”:\n\n${mail.body.replace(/\n\nThis message is included with your local workspace\.?/i, "").slice(0, 1200)}`,
+      content: `From ${mail.sender}, \u201C${mail.subject}\u201D:\n\n${mail.body.replace(/\n\nThis message is included with your local workspace\.?/i, "").slice(0, 1200)}`,
     };
   const task = turnResult(turn, "delegate_task", "call_openfuse_demo_document_");
   if (task) {
@@ -331,19 +360,19 @@ function demoSchoolChoiceResponse(
           content:
             "I started preparing the permission slip. Follow the document task in Activity; it will ask for form details and review before sending.",
         }
-      : { content: "I couldn’t start the permission-slip task. Please try again from the email." };
+      : { content: "I couldn't start the permission-slip task. Please try again from the email." };
   }
   if (!mail.id)
     return {
       content:
-        "The school-trip email has no message ID, so I can’t start the permission-slip task. Open it in Mail first.",
+        "The school-trip email has no message ID, so I can't start the permission-slip task. Open it in Mail first.",
     };
   if (!request.tools?.some((tool) => tool.function.name === "delegate_task"))
     return {
       content: "The document task tool is unavailable. Open the permission slip from Mail.",
     };
   return {
-    content: "I’ll prepare the school’s permission slip for your review.",
+    content: "I'll prepare the school's permission slip for your review.",
     toolCalls: [
       {
         id: `call_openfuse_demo_document_${randomUUID()}`,
@@ -393,10 +422,8 @@ function demoExhibitResponse(request: ChatCompletionRequest, turn: ChatMessage[]
       .object({ panel: z.object({ id: z.string() }).nullable(), error: z.string().optional() })
       .safeParse(parseResult(choice));
     return parsed.success && parsed.data.panel
-      ? {
-          content: "Here are three researched exhibits. Tell me what matters most, or choose one.",
-        }
-      : { content: "I couldn’t prepare the exhibit choices. Please retry." };
+      ? { content: "Here are three researched exhibits. Tell me what matters most, or choose one." }
+      : { content: "I couldn't prepare the exhibit choices. Please retry." };
   }
   const browseResults = turn.filter(
     (message) =>
@@ -420,7 +447,7 @@ function demoExhibitResponse(request: ChatCompletionRequest, turn: ChatMessage[]
     if (!parsed.success || !parsed.data.text.trim())
       return {
         content:
-          "I couldn’t read an aquarium exhibit page, so I can’t prepare sourced choices yet.",
+          "I couldn't read an aquarium exhibit page, so I can't prepare sourced choices yet.",
       };
     const source = aquariumFixture.options.find(
       (option) => option.sources[0].url.replace(/\/$/, "") === parsed.data.url.replace(/\/$/, ""),
@@ -428,7 +455,7 @@ function demoExhibitResponse(request: ChatCompletionRequest, turn: ChatMessage[]
     if (!source || !requiredEvidence[source.id].every((pattern) => pattern.test(parsed.data.text)))
       return {
         content:
-          "I couldn’t verify the exhibit details in the aquarium page, so I can’t prepare sourced choices yet.",
+          "I couldn't verify the exhibit details in the aquarium page, so I can't prepare sourced choices yet.",
       };
     observed.add(parsed.data.url.replace(/\/$/, ""));
     observedPages.set(source.id, parsed.data.text);
@@ -438,9 +465,9 @@ function demoExhibitResponse(request: ChatCompletionRequest, turn: ChatMessage[]
   );
   if (next) {
     if (!request.tools?.some((tool) => tool.function.name === "browse_web"))
-      return { content: "The browser is unavailable, so I can’t research the exhibits." };
+      return { content: "The browser is unavailable, so I can't research the exhibits." };
     return {
-      content: `I’ll read the aquarium’s ${next.label} page.`,
+      content: `I'll read the aquarium's ${next.label} page.`,
       toolCalls: [
         {
           id: `call_openfuse_demo_exhibit_browse_${randomUUID()}`,
@@ -473,7 +500,7 @@ function demoExhibitResponse(request: ChatCompletionRequest, turn: ChatMessage[]
         })
       : aquariumFixture.options;
   return {
-    content: "The three aquarium pages are open. I’ll compare their verified exhibit details.",
+    content: "The three aquarium pages are open. I'll compare their verified exhibit details.",
     toolCalls: [
       {
         id: `call_openfuse_demo_jev_${randomUUID()}`,
@@ -507,22 +534,22 @@ function demoRefinementResponse(
       .safeParse(parseResult(choice));
     return parsed.success && parsed.data.panel
       ? {
-          content: `Rocky Shore has the aquarium’s bat-ray touch pool. The updated cards put ${parsed.data.panel.options[0]?.label ?? "an exhibit"} first.`,
+          content: `Rocky Shore has the aquarium's bat-ray touch pool. The updated cards put ${parsed.data.panel.options[0]?.label ?? "an exhibit"} first.`,
         }
-      : { content: "I couldn’t refine the exhibit choices. Please retry." };
+      : { content: "I couldn't refine the exhibit choices. Please retry." };
   }
   const currentUserIndex = request.messages.findLastIndex((message) => message.role === "user");
   const panelId = previousComparisonId(request.messages.slice(0, currentUserIndex));
   if (!panelId)
     return {
-      content: "I don’t have an exhibit comparison to refine yet. Choose Explore exhibits first.",
+      content: "I don't have an exhibit comparison to refine yet. Choose Explore exhibits first.",
     };
   if (!request.tools?.some((tool) => tool.function.name === "present_choices"))
     return {
       content: "The choices tool is unavailable. Please try again after enabling Jev sample mode.",
     };
   return {
-    content: "I’ll rerank the researched exhibits for a hands-on visit.",
+    content: "I'll rerank the researched exhibits for a hands-on visit.",
     toolCalls: [
       {
         id: `call_openfuse_demo_jev_${randomUUID()}`,
@@ -541,7 +568,6 @@ function demoRefinementResponse(
   };
 }
 
-/** Script only the model: the app executes real mailbox reads and browser tools. */
 export function demoResponse(request: ChatCompletionRequest): FixtureResponse {
   const userIndex = request.messages.findLastIndex((message) => message.role === "user");
   const user = request.messages[userIndex];
@@ -551,12 +577,12 @@ export function demoResponse(request: ChatCompletionRequest): FixtureResponse {
     return demoTripResponse(request, turn);
   if (/explore exhibits/i.test(prompt)) return demoExhibitResponse(request, turn);
   if (/something hands.on/i.test(prompt)) return demoRefinementResponse(request, turn);
-  if (/I choose [“"]?Review trip details/i.test(prompt))
+  if (/I choose ["\u201C]?Review trip details/i.test(prompt))
     return demoSchoolChoiceResponse(request, turn, "review");
-  if (/I choose [“"]?Complete permission slip/i.test(prompt))
+  if (/I choose ["\u201C]?Complete permission slip/i.test(prompt))
     return demoSchoolChoiceResponse(request, turn, "complete");
   if (
-    /I choose [“"]?(?:Rocky Shore|Kelp Forest|Open Sea)/i.test(prompt) ||
+    /I choose ["\u201C]?(?:Rocky Shore|Kelp Forest|Open Sea)/i.test(prompt) ||
     /^(?:Rocky Shore|Kelp Forest|Open Sea)$/i.test(prompt)
   ) {
     const label = /Rocky Shore|Kelp Forest|Open Sea/i.exec(prompt)?.[0] ?? "that exhibit";
@@ -569,10 +595,8 @@ export function demoResponse(request: ChatCompletionRequest): FixtureResponse {
   if (!url)
     return {
       content:
-        "Try “Find cool stuff on Hacker News”, “Summarize copilotkit.ai”, “Check my emails for the school trip”, or “Research Monterey Bay Aquarium”.",
+        "Try \u201CFind cool stuff on Hacker News\u201D, \u201CSummarize copilotkit.ai\u201D, \u201CCheck my emails for the school trip\u201D, or \u201CResearch Monterey Bay Aquarium\u201D.",
     };
-
-  // Only the latest turn can satisfy this request; older browser reads cannot suppress a new visit.
   const calls = new Set(
     turn.flatMap((message) =>
       (message.tool_calls ?? [])
@@ -592,10 +616,10 @@ export function demoResponse(request: ChatCompletionRequest): FixtureResponse {
     return { content: "The browse_web tool is not available. Start the API with browser support." };
   return {
     content: url.includes("ycombinator")
-      ? "I’ll open Hacker News and read the front page."
+      ? "I'll open Hacker News and read the front page."
       : url.includes("montereybayaquarium")
-        ? "I’ll research the exhibits on the aquarium’s own website."
-        : "I’ll open CopilotKit and read the page.",
+        ? "I'll research the exhibits on the aquarium's own website."
+        : "I'll open CopilotKit and read the page.",
     toolCalls: [
       {
         id: `call_openfuse_demo_browse_${randomUUID()}`,
@@ -606,6 +630,8 @@ export function demoResponse(request: ChatCompletionRequest): FixtureResponse {
   };
 }
 
+// ── Custom mock HTTP server replacing LLMock from @copilotkit/aimock ────
+
 export function createDemoModel(
   options: { port?: number; latency?: number; firstByteDelay?: number } = {},
 ) {
@@ -613,15 +639,88 @@ export function createDemoModel(
   const firstByteDelay = options.firstByteDelay ?? options.latency ?? 1500;
   if (![latency, firstByteDelay].every((value) => Number.isFinite(value) && value >= 0))
     throw new Error("Demo model delays must be finite nonnegative milliseconds");
-  return new LLMock({
-    host: "127.0.0.1",
-    port: options.port ?? 0,
-    latency,
-    chunkSize: 14,
-    strict: true,
-    logLevel: "silent",
-    journalMaxEntries: 100,
-  }).on({ model: "openfuse-browser-demo" }, demoResponse, {
-    streamingProfile: { ttft: firstByteDelay },
+
+  const server = createServer(async (req, res) => {
+    if (req.method !== "POST" || req.url !== "/v1/chat/completions") {
+      res.writeHead(404);
+      res.end();
+      return;
+    }
+    let body = "";
+    for await (const chunk of req) body += chunk;
+    requests.push({ path: req.url ?? "", body });
+    let request: ChatCompletionRequest;
+    try {
+      request = JSON.parse(body) as ChatCompletionRequest;
+    } catch {
+      res.writeHead(400, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: "Invalid request body" }));
+      return;
+    }
+    const response = demoResponse(request);
+    // SSE stream with optional latency simulation
+    res.writeHead(200, { "Content-Type": "text/event-stream" });
+    const chunkSize = 14;
+    const write = (data: string) =>
+      new Promise<void>((r) => {
+        if (latency > 0)
+          setTimeout(() => {
+            res.write(data);
+            r();
+          }, latency);
+        else {
+          res.write(data);
+          r();
+        }
+      });
+    // First-byte delay
+    if (firstByteDelay > 0) await new Promise((r) => setTimeout(r, firstByteDelay));
+    const modelChunk = (delta: object, finish: string | null) =>
+      `data: ${JSON.stringify({ id: "demo-cmpl-1", object: "chat.completion.chunk", created: Date.now(), model: "openfuse-browser-demo", choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`;
+    await write(modelChunk({ role: "assistant" }, null));
+    if (response.content) {
+      const text = response.content;
+      for (let i = 0; i < text.length; i += chunkSize) {
+        await write(modelChunk({ content: text.slice(i, i + chunkSize) }, null));
+      }
+    }
+    if (response.toolCalls?.length) {
+      await write(
+        modelChunk(
+          {
+            tool_calls: response.toolCalls.map((tc) => ({
+              index: 0,
+              id: tc.id,
+              type: "function" as const,
+              function: { name: tc.name, arguments: tc.arguments },
+            })),
+          },
+          "tool_calls",
+        ),
+      );
+    }
+    await write(modelChunk({}, "stop"));
+    res.end("data: [DONE]\n\n");
   });
+  server.listen(options.port ?? 0, "127.0.0.1");
+  const ready = once(server, "listening").then(() => {});
+  const requests: Array<{ path: string; body: string }> = [];
+  return {
+    address: () => server.address(),
+    get url() {
+      const addr = server.address();
+      if (!addr || typeof addr === "string") return "";
+      return `http://127.0.0.1:${addr.port}`;
+    },
+    start: () => ready,
+    stop: () => {
+      server.closeAllConnections();
+      server.close();
+    },
+    close: () => {
+      server.closeAllConnections();
+      server.close();
+    },
+    getRequests: () => requests,
+  };
 }

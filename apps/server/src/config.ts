@@ -10,7 +10,7 @@ export function shadowedEnvKeys(
   return Object.keys(file).filter((key) => env[key] !== undefined && env[key] !== file[key]);
 }
 
-if (existsSync(".env")) {
+if (existsSync(".env") && !process.env.OPENFUSE_TEST) {
   // loadEnvFile never overrides existing variables. A stale shell or system-wide value
   // (for example OPENAI_API_KEY) would otherwise silently replace the .env setting.
   const shadowed = shadowedEnvKeys(parseEnv(readFileSync(".env", "utf8")));
@@ -139,6 +139,22 @@ export interface Config {
   githubAuthMode?: "gh-cli" | "pat";
   githubAllowedRepos?: string[];
   githubApiHost?: string;
+  /** xAI Grok API key. Provider prefix: grok/ or xai/. */
+  grokApiKey?: string;
+  /** 🆕 v2: Vision-capable model (e.g., openai/qwen-vl-max). Falls back to MODEL when unset. */
+  visionModel?: string;
+  /** 🆕 v2: Optional vision API key override. Falls back to OPENAI_API_KEY when unset. */
+  visionApiKey?: string;
+  /** 🆕 v2: Optional vision base URL override. Falls back to OPENAI_BASE_URL when unset. */
+  visionBaseUrl?: string;
+  /** 🆕 v2: Image generation model (e.g., dashscope/wanx2.1-t2i-turbo or openai/dall-e-3). */
+  imageGenModel?: string;
+  /** 🆕 v2: Whether image generation is enabled. */
+  imageGenEnabled?: boolean;
+  /** 🆕 v2: Multi-user mode (arch-design-v2 §8). Default false — single-user backward compatible. */
+  multiUser?: boolean;
+  /** 🆕 v2: Admin access key for initial bootstrap in multi-user mode. */
+  adminKey?: string;
 }
 
 export type ComputerProvider = "docker" | "e2b-desktop";
@@ -341,6 +357,14 @@ export function readConfig(): Config {
       .map((repo) => repo.trim())
       .filter(Boolean),
     githubApiHost,
+    grokApiKey: process.env.GROK_API_KEY?.trim() || undefined,
+    visionModel: process.env.VISION_MODEL?.trim() || undefined,
+    visionApiKey: process.env.VISION_API_KEY?.trim() || undefined,
+    visionBaseUrl: process.env.VISION_BASE_URL?.trim() || undefined,
+    imageGenModel: process.env.IMAGE_GEN_MODEL?.trim() || undefined,
+    imageGenEnabled: process.env.IMAGE_GEN_ENABLED === "false" ? false : true,
+    multiUser: process.env.MULTI_USER === "true",
+    adminKey: process.env.ADMIN_KEY?.trim() || undefined,
   };
   if (
     mode === "live" &&

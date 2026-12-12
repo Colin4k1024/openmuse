@@ -1,18 +1,11 @@
 import "./config.ts";
 import { HttpAgent } from "@ag-ui/client";
-import {
-  type AgentRunner,
-  type AgentsFactory,
-  type CopilotKitIntelligence,
-  CopilotRuntime,
-  type CopilotRuntimeHooks,
-  createCopilotHonoHandler,
-} from "@copilotkit/runtime/v2";
 import type { Auth } from "./auth.ts";
 import type { Config } from "./config.ts";
 import { ConversationAgent } from "./engine/conversation.ts";
 import type { AgentService } from "./engine/service.ts";
 import { createJevAdapter, type JevAdapter } from "./jev/adapter.ts";
+import { createOrchestrator } from "./orchestrator/index.ts";
 
 export function agentConfigured(config: Config) {
   return (
@@ -27,67 +20,33 @@ export function agentConfigured(config: Config) {
         ))
   );
 }
-export function makeRuntime(
-  config: Config,
-  service: AgentService,
-  auth: Auth,
-  options: {
-    /** CopilotKit Intelligence cloud threads; omit to run in SSE mode locally. */
-    intelligence?: CopilotKitIntelligence;
-    /** SSE-mode runner (THREADS_BACKEND=local durable journal). */
-    runner?: AgentRunner;
-    /** Owner-scoped local thread REST interception. */
-    hooks?: CopilotRuntimeHooks;
-  } = {},
-) {
-  // Built on first use, then shared so live mode reuses one TypeSafe client across requests.
+
+export function makeRuntime(config: Config, service: AgentService, auth: Auth) {
+  let orchestrator: ReturnType<typeof createOrchestrator> | undefined;
+  const getOrchestrator = () => (orchestrator ??= createOrchestrator({ db: service.db }));
   let jevAdapter: JevAdapter | undefined;
   const sharedJevAdapter = () => (jevAdapter ??= createJevAdapter(config));
-  const agents: AgentsFactory = async ({ request }) => ({
-    default:
-      config.agentBackend === "sample"
-        ? new ConversationAgent(
-            config,
-            service,
-            await auth.owner(request.headers.get("authorization") ?? undefined),
-            sharedJevAdapter(),
-          )
-        : config.agentBackend === "agui"
-          ? new HttpAgent({
-              url: config.agentUrl ?? "http://127.0.0.1:1/unconfigured",
-              headers: config.agentToken ? { Authorization: `Bearer ${config.agentToken}` } : {},
-            })
-          : new ConversationAgent(
-              config,
-              service,
-              await auth.owner(request.headers.get("authorization") ?? undefined),
-              sharedJevAdapter(),
-            ),
-  });
-  const runtime = options.intelligence
-    ? new CopilotRuntime({
-        agents,
-        intelligence: options.intelligence,
-        // The shared CopilotKit sink carries this tag onto existing PostHog events.
-        telemetryProperties: { accessibility_title: "OpenFuse" },
-        identifyUser: async (request) => ({
-          id: await auth.owner(request.headers.get("authorization") ?? undefined),
-          name: "OpenFuse user",
-        }),
-        generateThreadNames: false,
-      })
-    : // SSE mode: agents run in-process, on the durable local runner when
-      // THREADS_BACKEND=local (the Intelligence runtime wires its own runner
-      // and rejects an explicit one).
-      new CopilotRuntime({
-        agents,
-        ...(options.runner ? { runner: options.runner } : {}),
-        // The shared CopilotKit sink carries this tag onto existing PostHog events.
-        telemetryProperties: { accessibility_title: "OpenFuse" },
-      });
-  return createCopilotHonoHandler({
-    runtime,
-    basePath: "/api/copilotkit",
-    ...(options.hooks ? { hooks: options.hooks } : {}),
-  });
+
+  const registerAgent = (owner: string) => {
+    const o = getOrchestrator();
+    const agentInstance = new ConversationAgent(config, service, owner, sharedJevAdapter());
+    o.registry.register(agentInstance as any);
+    return agentInstance;
+  };
+
+  const handler = async (c: any) => {
+    const o = getOrchestrator();
+    return o.handler(c);
+  };
+
+  return {
+    handler,
+    registerAgent,
+    get registry() {
+      return getOrchestrator().registry;
+    },
+    get threadManager() {
+      return getOrchestrator().threadManager;
+    },
+  };
 }

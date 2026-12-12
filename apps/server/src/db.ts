@@ -1,6 +1,7 @@
-import { mkdir } from "node:fs/promises";
-import { dirname } from "node:path";
+import { mkdir, rename, unlink } from "node:fs/promises";
+import { dirname, join } from "node:path";
 import { PGlite } from "@electric-sql/pglite";
+import { vector } from "@electric-sql/pglite/vector";
 import pg from "pg";
 import { backgroundFailure } from "./log.ts";
 
@@ -11,7 +12,15 @@ interface Database {
 }
 
 export class Store {
-  constructor(private readonly db: Database) {}
+  /** Direct PGlite for vector operations. Undefined with external PG (databaseUrl). */
+  readonly pg: PGlite | undefined;
+
+  constructor(
+    private readonly db: Database,
+    pg?: PGlite,
+  ) {
+    this.pg = pg;
+  }
   async get<T = Record<string, unknown>>(
     owner: string,
     kind: string,
@@ -189,24 +198,90 @@ export function createPool(connectionString: string) {
   return pool;
 }
 
+/** PGlite WASM may abort when the data directory is corrupted (e.g. from pkill). */
+function isAbortError(err: unknown): boolean {
+  return (
+    err instanceof Error && (err.message.includes("Aborted") || err.message.includes("unreachable"))
+  );
+}
+
+/** Start PGlite with crash recovery. On abort, remove stale lock files and retry;
+ *  if that fails, back up the corrupted directory and start fresh so the service
+ *  always comes up. */
+async function startPGlite(dataDir: string | undefined): Promise<PGlite> {
+  try {
+    const pg = new PGlite(dataDir, { extensions: { vector } });
+    await pg.waitReady;
+    return pg;
+  } catch (err) {
+    if (!isAbortError(err) || !dataDir) throw err;
+    // The data directory may have stale lock files from an unclean shutdown
+    // (e.g. pkill).  Remove postmaster.pid and retry.
+    try {
+      await unlink(join(dataDir, "postmaster.pid"));
+    } catch {
+      // File may not exist — that's fine.
+    }
+    try {
+      const pg = new PGlite(dataDir, { extensions: { vector } });
+      await pg.waitReady;
+      console.error(
+        "PGlite recovered after removing a stale postmaster.pid from a previous unclean shutdown.",
+      );
+      return pg;
+    } catch (err2) {
+      if (!isAbortError(err2)) throw err2;
+      // Unrecoverable corruption — back up the data directory and start fresh.
+      const backupDir = `${dataDir}.corrupted.${Date.now()}`;
+      await rename(dataDir, backupDir).catch(() => {});
+      await mkdir(dirname(dataDir), { recursive: true, mode: 0o700 });
+      console.error(
+        `PGlite data directory was corrupted (likely from an unclean shutdown). ` +
+          `A fresh database has been created. The previous data is backed up at: ${backupDir}. ` +
+          `Vector embeddings will be regenerated on next use.`,
+      );
+    }
+    const pg = new PGlite(dataDir, { extensions: { vector } });
+    await pg.waitReady;
+    return pg;
+  }
+}
+
 export async function createStore(
   options: { dataDir?: string; databaseUrl?: string } = {},
 ): Promise<Store> {
   let database: Database;
+  let embedded: PGlite | undefined;
   if (options.databaseUrl) {
     const pool = createPool(options.databaseUrl);
     database = { query: async (sql, params) => pool.query(sql, params), close: () => pool.end() };
   } else {
     if (options.dataDir) await mkdir(dirname(options.dataDir), { recursive: true, mode: 0o700 });
-    const embedded = new PGlite(options.dataDir);
-    await embedded.waitReady;
+    embedded = await startPGlite(options.dataDir);
+    // Enable pgvector for semantic memory retrieval (W4).
+    // The extension may fail to load on some in-memory instances; the store
+    // remains functional without vector support in that case.
+    try {
+      await embedded.exec("CREATE EXTENSION IF NOT EXISTS vector");
+      await embedded.exec(
+        `CREATE TABLE IF NOT EXISTS memory_vectors (
+          owner TEXT NOT NULL,
+          memory_id TEXT NOT NULL,
+          embedding vector(1536),
+          PRIMARY KEY (owner, memory_id)
+        )`,
+      );
+    } catch {
+      // Vector extension unavailable — the PGlite instance still works for
+      // normal queries. Vector operations will degrade to IDF fallback.
+    }
     database = {
-      query: (sql, params) => embedded.query<Row>(sql, params),
-      close: () => embedded.close(),
+      query: (sql, params) => embedded!.query<Row>(sql, params),
+      close: () => embedded!.close(),
     };
   }
   await database.query(
     "CREATE TABLE IF NOT EXISTS records(owner text NOT NULL,kind text NOT NULL,id text NOT NULL,data jsonb NOT NULL,updated_at timestamptz NOT NULL DEFAULT now(),PRIMARY KEY(owner,kind,id))",
   );
-  return new Store(database);
+  return new Store(database, embedded);
 }

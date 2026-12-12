@@ -1,4 +1,4 @@
-import { useThreads } from "@copilotkit/react-native/headless";
+import { useThreadsStore } from "./stores";
 import {
   Archive,
   CalendarDays,
@@ -112,7 +112,7 @@ export function ThreadsSheet({ onClose }: { onClose: () => void }) {
     start,
   } = useFuseThread();
   const { workspace, open, navigate, refresh } = useWorkspace();
-  const threads = useThreads({ agentId: "default", enabled, includeArchived: true, limit: 20 });
+  const threads = useThreadsStore({ agentId: "default", enabled, includeArchived: true, limit: 20 });
   const [editing, setEditing] = useState<string>();
   const [name, setName] = useState("");
   const [error, setError] = useState("");
@@ -174,7 +174,7 @@ export function ThreadsSheet({ onClose }: { onClose: () => void }) {
               </Button>
             </View>
             {threads.isLoading && <ActivityIndicator color={colors.blueDark} />}
-            <ErrorNotice error={error || threads.error?.message} />
+            <ErrorNotice error={error || threads.error?.message || threads.mutateError?.message} />
             {threads.error && (
               <Button small onPress={threads.refetchThreads}>
                 Retry conversations
